@@ -22,8 +22,12 @@ public class IslandController {
     public static final int ST_TIMER_DONE = 8;
     public static final int ST_QUICK = 9;
     public static final int ST_BATTERY_ALERT = 10;
+    /** 蓝牙设备电量卡（点胶囊旁的黑色小球展开） */
+    public static final int ST_BT = 11;
     /** 第二路活动（右侧小圆球）：通知 / 计时 / 电量温度 */
     public volatile int secondaryState = ST_NONE;
+    /** 悬浮层当前是否处于展开卡状态（快捷面板/电量卡等）：展开期间后台不得抢切状态 */
+    public volatile boolean viewExpanded = false;
     public volatile long secondaryAt = 0L;
     /** 重要应用提醒强制显示胶囊的截止时间 */
     public volatile long importantUntil = 0L;

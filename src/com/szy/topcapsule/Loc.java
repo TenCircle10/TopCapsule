@@ -220,6 +220,25 @@ public final class Loc {
         p("高温阈值 · 充电", "High temp · charging");
         p("高温阈值 · 未充电", "High temp · idle");
         p("高温解除温度", "High temp clear threshold");
+        p("纯黑", "OLED black");
+        p("跟随系统深浅色", "Follow system dark mode");
+        p("系统切深色时自动用深色主题（手动 OLED 优先）", "Switch to dark theme when system goes dark (manual OLED wins)");
+        p("夜间定时深色", "Scheduled night dark");
+        p("设定时段内自动切换深色主题", "Automatically switch to dark theme during the window");
+        p("夜间开始", "Night starts");
+        p("夜间结束", "Night ends");
+        p("每天从这个时间起切深色", "Switch to dark from this time every day");
+        p("到这个时间恢复所选主题", "Restore selected theme after this time");
+        p("通知上岛开关（关闭后不上岛）", "Island notification switches (off = not shown)");
+        p("没有匹配的应用", "No matching apps");
+        p("蓝牙设备", "Bluetooth devices");
+        p("未连接蓝牙设备", "No Bluetooth devices connected");
+        p("…还有 %d 台设备", "…and %d more devices");
+        p("蓝牙设备电量", "Bluetooth battery");
+        p("胶囊旁小球展示已连接耳机 / 手写笔的电量", "The capsule ball shows battery of connected headphones / stylus");
+        p("当前系统无需授权即可读取", "No permission needed on this Android version");
+        p("已授权蓝牙电量", "Bluetooth battery permission granted");
+        p("未授权则不显示蓝牙电量小球", "Without permission the battery ball stays hidden");
         p("一键开启必需权限", "Enable required permissions");
         p("Android 不允许应用自行开启这些开关，点一次按钮会按顺序带你逐项完成。",
                 "Android does not allow apps to flip these switches themselves. Tap once to go through them in order.");

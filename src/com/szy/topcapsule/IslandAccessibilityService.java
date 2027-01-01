@@ -51,6 +51,7 @@ public class IslandAccessibilityService extends AccessibilityService implements 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
+        try { BtDevices.start(this); } catch (Throwable ignored) {}
         sInstance = this;
         try { IslandKeepAliveService.start(this); } catch (Throwable ignored) {}
         try {

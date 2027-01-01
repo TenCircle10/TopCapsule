@@ -68,7 +68,7 @@ public class MainActivity extends Activity {
             0xFF0A84FF, 0xFF30D158, 0xFFFF9F0A, 0xFFFF375F, 0xFFBF5AF2, 0xFF64D2FF
     };
     private static final String[] ACCENT_NAMES = {"蓝", "绿", "橙", "粉", "紫", "青"};
-    private static final String[] THEME_NAMES = {"深色", "浅色", "毛玻璃", "跟随封面", "液态玻璃"};
+    private static final String[] THEME_NAMES = {"深色", "浅色", "毛玻璃", "跟随封面", "液态玻璃", "纯黑"};
     private static final String[] PANEL_BG_NAMES = {"跟随主题", "纯色", "透明（无背景）"};
     private static final int[] PANEL_BG_COLORS = {
             0xFF000000, 0xFF17171C, 0xFF2A3442, 0xFF221A33,
@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private boolean guideAutoAdvance = false;
     private int guideLastSig = -1;
     private static final int REQ_EXPORT = 2001, REQ_IMPORT = 2002;
-    private static final int REQ_NOTIF_PERM = 3001, REQ_BATTERY_OPT = 3002;
+    private static final int REQ_NOTIF_PERM = 3001, REQ_BATTERY_OPT = 3002, REQ_BT_PERM = 3003;
 
     private final DeviceProfile profile = new DeviceProfile(this);
     private TextView statusLine;
@@ -95,6 +95,7 @@ public class MainActivity extends Activity {
     private TextView[] chips;
     private TextView[] accentChips;
     private TextView writeChip;
+    private TextView btChip;
     private TextView fgsChip;
     private TextView batteryChip;
     private SettingsStore st;
@@ -472,6 +473,17 @@ public class MainActivity extends Activity {
         boolean canWrite = false;
         try { canWrite = Settings.System.canWrite(this); } catch (Throwable ignored) {}
         writeChip = stateChip(canWrite);
+        boolean btPerm = Build.VERSION.SDK_INT < 31
+                || checkSelfPermission("android.permission.BLUETOOTH_CONNECT") == PackageManager.PERMISSION_GRANTED;
+        btChip = stateChip(btPerm);
+        addRow(perm, "蓝牙设备电量", "胶囊旁小球展示已连接耳机 / 手写笔的电量",
+                btChip, new View.OnClickListener() { @Override public void onClick(View v) {
+                    if (Build.VERSION.SDK_INT < 31) {
+                        toast("当前系统无需授权即可读取");
+                        return;
+                    }
+                    requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_PERM);
+                }});
         addRow(perm, "修改系统设置", "快捷面板亮度调节需要它（不会改动其他系统设置）",
                 writeChip, new View.OnClickListener() { @Override public void onClick(View v) {
                     try {
@@ -534,7 +546,7 @@ public class MainActivity extends Activity {
         preview.setLayoutParams(plp);
         look.addView(preview);
 
-        chips = new TextView[5];
+        chips = new TextView[THEME_NAMES.length];
         String[] names = THEME_NAMES;
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -618,6 +630,19 @@ public class MainActivity extends Activity {
                         @Override public void onClick(View v) { pickPanelBgColor(); }
                     });
         }
+        // ---------- 黑夜模式 ----------
+        addRow(look, "跟随系统深浅色", "系统切深色时自动用深色主题（手动 OLED 优先）",
+                iosSwitch("theme_follow_system", false), null);
+        addRow(look, "夜间定时深色", "设定时段内自动切换深色主题",
+                iosSwitch("night_mode", false), null);
+        addRow(look, "夜间开始", "每天从这个时间起切深色",
+                valueText(fmtMin(st.nightStartMin())), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickTime("night", true); }
+                });
+        addRow(look, "夜间结束", "到这个时间恢复所选主题",
+                valueText(fmtMin(st.nightEndMin())), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickTime("night", false); }
+                });
         addRow(look, "允许拖动胶囊", "关闭后胶囊位置固定，只能在设置中调整",
                 iosSwitch("drag_move", true), null);
 
@@ -853,29 +878,59 @@ public class MainActivity extends Activity {
                 iosSwitch("dnd_enabled", false), null);
         addRow(notifCard, "开始时间", "每天从这个时间起静默",
                 valueText(fmtMin(st.dndStartMin())), new View.OnClickListener() {
-                    @Override public void onClick(View v) { pickTime(true); }
+                    @Override public void onClick(View v) { pickTime("dnd", true); }
                 });
         addRow(notifCard, "结束时间", "到这个时间恢复正常提醒",
                 valueText(fmtMin(st.dndEndMin())), new View.OnClickListener() {
-                    @Override public void onClick(View v) { pickTime(false); }
+                    @Override public void onClick(View v) { pickTime("dnd", false); }
                 });
-        List<String[]> seen = st.notifAppList();
-        if (seen.isEmpty()) {
-            note(notifCard, "还没有记录到弹出过通知的应用。收到通知后，这里会列出应用供你单独关闭。");
-        } else {
-            TextView t = text("通知应用（关闭后不上岛）", 14f, LABEL, false);
-            t.setPadding(dp(16), dp(10), dp(16), dp(4));
-            notifCard.addView(t);
-            for (final String[] app : seen) {
-                final String pkg = app[0];
-                View sw = switchWith(st.notifAllowed(pkg), new IslandSwitch.OnChange() {
-                    @Override public void onChanged(boolean allowed) {
-                        st.setNotifAllowed(pkg, allowed);
-                    }
-                });
-                addRow(notifCard, app[1], pkg, sw, null);
-            }
+        // 通知上岛开关：全量应用可搜索，弹过通知的排前面；关闭后该应用通知不上岛
+        final List<String[]> seenApps = st.notifAppList();
+        final List<String[]> notifApps = new ArrayList<>();
+        java.util.Set<String> notifSeen = new java.util.HashSet<>();
+        for (String[] a : seenApps) { notifApps.add(a); notifSeen.add(a[0]); }
+        for (String[] a : loadApps()) {
+            if (!notifSeen.contains(a[0])) notifApps.add(a);
         }
+        TextView nt = text("通知上岛开关（关闭后不上岛）", 14f, LABEL, false);
+        nt.setPadding(dp(16), dp(10), dp(16), dp(4));
+        notifCard.addView(nt);
+        final EditText nSearch = new EditText(this);
+        nSearch.setHint(Loc.t(this, "搜索应用名称或包名…"));
+        nSearch.setTextSize(13.5f);
+        nSearch.setSingleLine(true);
+        nSearch.setPadding(dp(16), dp(10), dp(16), dp(10));
+        notifCard.addView(nSearch);
+        final LinearLayout notifRows = new LinearLayout(this);
+        notifRows.setOrientation(LinearLayout.VERTICAL);
+        notifCard.addView(notifRows);
+        final List<String[]> appsForNotif = notifApps;
+        android.text.TextWatcher notifWatcher = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence a, int b, int c, int d) {}
+            @Override public void afterTextChanged(android.text.Editable a) {}
+            @Override public void onTextChanged(CharSequence q, int b, int c, int d) {
+                notifRows.removeAllViews();
+                String needle = q == null ? "" : q.toString().toLowerCase(java.util.Locale.ROOT);
+                for (final String[] app : appsForNotif) {
+                    String pkg = app[0];
+                    if (!needle.isEmpty() && !pkg.toLowerCase(java.util.Locale.ROOT).contains(needle)
+                            && !app[1].toLowerCase(java.util.Locale.ROOT).contains(needle)) continue;
+                    View sw = switchWith(st.notifAllowed(pkg), new IslandSwitch.OnChange() {
+                        @Override public void onChanged(boolean allowed) {
+                            st.setNotifAllowed(pkg, allowed);
+                        }
+                    });
+                    addRow(notifRows, app[1], pkg, sw, null);
+                }
+                if (notifRows.getChildCount() == 0) {
+                    TextView none = text("没有匹配的应用", 12f, SECONDARY, false);
+                    none.setPadding(dp(16), dp(8), dp(16), dp(8));
+                    notifRows.addView(none);
+                }
+            }
+        };
+        nSearch.addTextChangedListener(notifWatcher);
+        notifWatcher.onTextChanged("", 0, 0, 0);
 
         note(notifCard, "通用降噪：常驻/前台服务/进度类通知不弹胶囊（Syncthing-Fork、Battery Monitor、F-Droid、番茄钟等）。默认已屏蔽 Syncthing-Fork、Kazumi、F-Droid、KomiStore、Tomato、Legado MD3、XNotes 的通知，可在上方单独恢复。");
 
@@ -1702,6 +1757,10 @@ public class MainActivity extends Activity {
             IslandKeepAliveService.start(this);
             toast("已开启后台保活通知");
         }
+        if (requestCode == REQ_BT_PERM) {
+            toast(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                    ? "已授权蓝牙电量" : "未授权则不显示蓝牙电量小球");
+        }
         updateStatus();
         checkGuide();
     }
@@ -1861,14 +1920,22 @@ public class MainActivity extends Activity {
         return String.format(Locale.getDefault(), "%02d:%02d", (m / 60) % 24, m % 60);
     }
 
-    private void pickTime(final boolean start) {
-        int cur = start ? st.dndStartMin() : st.dndEndMin();
+    /** 时间选择：scope = "dnd" 免打扰时段 / "night" 夜间深色时段 */
+    private void pickTime(final String scope, final boolean start) {
+        boolean dnd = "dnd".equals(scope);
+        int cur = dnd ? (start ? st.dndStartMin() : st.dndEndMin())
+                : (start ? st.nightStartMin() : st.nightEndMin());
         TimePickerDialog dlg = new TimePickerDialog(this,
                 new TimePickerDialog.OnTimeSetListener() {
                     @Override public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
                         int v = hourOfDay * 60 + minute;
-                        if (start) st.setDnd(v, st.dndEndMin());
-                        else st.setDnd(st.dndStartMin(), v);
+                        if (dnd) {
+                            if (start) st.setDnd(v, st.dndEndMin());
+                            else st.setDnd(st.dndStartMin(), v);
+                        } else {
+                            if (start) st.setNightWindow(v, st.nightEndMin());
+                            else st.setNightWindow(st.nightStartMin(), v);
+                        }
                         recreate();
                     }
                 }, cur / 60, cur % 60, true);
@@ -2049,6 +2116,11 @@ public class MainActivity extends Activity {
         boolean canPost = Build.VERSION.SDK_INT < 33
                 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
         if (fgsChip != null) setChip(fgsChip, canPost, Loc.t(this, "已授权"), Loc.t(this, "去授权"));
+        if (btChip != null) {
+            boolean bt = Build.VERSION.SDK_INT < 31
+                    || checkSelfPermission("android.permission.BLUETOOTH_CONNECT") == PackageManager.PERMISSION_GRANTED;
+            setChip(btChip, bt, Loc.t(this, "已授权"), Loc.t(this, "去授权"));
+        }
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
         if (batteryChip != null) {
             setChip(batteryChip, pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()),

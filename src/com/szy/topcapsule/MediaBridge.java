@@ -228,7 +228,9 @@ public class MediaBridge {
                     IslandActions.setMusicBase();
                     // 计时器优先：倒计时进行中不被音乐顶掉
                     boolean timerBusy = c.timerRunning && c.state == IslandController.ST_TIMER;
-                    if (!timerBusy && c.state != IslandController.ST_MUSIC) {
+                    // 展开卡显示中（快捷面板/电量卡等）也不抢切：面板保持到用户收起
+                    boolean expandedBusy = c.viewExpanded;
+                    if (!timerBusy && !expandedBusy && c.state != IslandController.ST_MUSIC) {
                         c.setState(IslandController.ST_MUSIC, 0);
                     }
                 }

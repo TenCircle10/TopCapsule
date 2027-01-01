@@ -26,6 +26,8 @@ public class SettingsStore {
     public static final int THEME_GLASS = 2;
     public static final int THEME_ART = 3;
     public static final int THEME_LIQUID = 4;
+    /** OLED 纯黑主题：纯黑底省电，手动选择 */
+    public static final int THEME_OLED = 5;
 
     /** 应用过滤模式 */
     public static final int FILTER_OFF = 0;
@@ -54,8 +56,11 @@ public class SettingsStore {
     /** 默认在胶囊显示范围中隐藏的应用：顶部有工具栏、容易与胶囊重叠的笔记应用 */
     private static final String DEFAULT_HIDE_IN = "com.xnotes";
 
+    private final Context ctx;
+
     public SettingsStore(Context c) {
-        sp = c.getApplicationContext().getSharedPreferences(P, Context.MODE_PRIVATE);
+        ctx = c.getApplicationContext();
+        sp = ctx.getSharedPreferences(P, Context.MODE_PRIVATE);
         seedDefaults();
     }
 
@@ -360,6 +365,46 @@ public class SettingsStore {
     public int theme() { return sp.getInt("theme", THEME_DARK); }
     public void putTheme(int t) { sp.edit().putInt("theme", t).apply(); }
 
+    // ---------- 黑夜模式 ----------
+    /** 跟随系统深浅色：系统切深色时自动用深色主题（不影响手动选的 OLED） */
+    public boolean themeFollowSystem() { return sp.getBoolean("theme_follow_system", false); }
+    /** 夜间定时深色 */
+    public boolean nightModeEnabled() { return sp.getBoolean("night_mode", false); }
+    public int nightStartMin() { return sp.getInt("night_start", 22 * 60 + 30); }
+    public int nightEndMin() { return sp.getInt("night_end", 7 * 60); }
+    public void setNightWindow(int startMin, int endMin) {
+        sp.edit().putInt("night_start", startMin).putInt("night_end", endMin).apply();
+    }
+
+    /** 当前是否处于夜间时段（支持跨零点，如 23:00 → 07:00） */
+    public boolean inNightWindow() {
+        if (!nightModeEnabled()) return false;
+        Calendar cal = Calendar.getInstance();
+        int now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        int s = nightStartMin(), e = nightEndMin();
+        if (s == e) return false;
+        if (s < e) return now >= s && now < e;
+        return now >= s || now < e;
+    }
+
+    /** 系统当前是否深色模式 */
+    public boolean isSystemNight() {
+        try {
+            int m = ctx.getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            return m == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 自动深色：跟随系统或夜间时段命中时压成深色；手动 OLED 优先级最高 */
+    public int applyAutoDark(int t) {
+        if (t == THEME_OLED) return t;
+        if ((themeFollowSystem() && isSystemNight()) || inNightWindow()) return THEME_DARK;
+        return t;
+    }
+
     public boolean getBoolean(String k, boolean def) { return sp.getBoolean(k, def); }
     public void put(String k, boolean v) { sp.edit().putBoolean(k, v).apply(); }
     public void put(String k, float v)   { sp.edit().putFloat(k, v).apply(); }
@@ -452,7 +497,7 @@ public class SettingsStore {
         JSONObject o = appLookObj().optJSONObject(pkg);
         if (o == null) return global;
         int t = o.optInt("theme", -1);
-        return (t >= 0 && t <= THEME_LIQUID) ? t : global;
+        return (t >= 0 && t <= THEME_OLED) ? t : global;
     }
     /** 某应用的强调色覆盖；未设置返回全局强调色 */
     public int accentForApp(String pkg) {
@@ -479,7 +524,7 @@ public class SettingsStore {
             JSONObject root = appLookObj();
             JSONObject o = root.optJSONObject(pkg);
             if (o == null) o = new JSONObject();
-            if (t < 0 || t > THEME_LIQUID) o.remove("theme"); else o.put("theme", t);
+            if (t < 0 || t > THEME_OLED) o.remove("theme"); else o.put("theme", t);
             if (o.length() == 0) root.remove(pkg); else root.put(pkg, o);
             saveAppLook(root);
         } catch (Throwable ignored) {}

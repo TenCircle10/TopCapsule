@@ -74,7 +74,7 @@ public class IslandPreview extends View {
         c.drawText("86%", w - dp(14), dp(17), tx);
         tx.setTextAlign(Paint.Align.LEFT);
 
-        int theme = st.theme();
+        int theme = st.applyAutoDark(st.theme());
         float scale = Math.max(0.7f, Math.min(2f, st.widthScale()));
         float pw = Math.min(w - dp(32), dp(152) * scale);
         float ph = dp(38);
@@ -109,7 +109,10 @@ public class IslandPreview extends View {
             c.restoreToCount(s2);
         }
 
-        if (theme == SettingsStore.THEME_DARK) {
+        if (theme == SettingsStore.THEME_OLED) {
+            p.setShader(null);
+            p.setColor(0xFF000000);
+        } else if (theme == SettingsStore.THEME_DARK) {
             p.setShader(new LinearGradient(0, top, 0, top + ph,
                     coverPill ? 0xB3050308 : 0xFF17171C,
                     coverPill ? 0xD6050308 : 0xFF060608, Shader.TileMode.CLAMP));
@@ -203,7 +206,8 @@ public class IslandPreview extends View {
         String label = theme == SettingsStore.THEME_LIGHT ? Loc.t(getContext(), "浅色")
                 : theme == SettingsStore.THEME_GLASS ? Loc.t(getContext(), "毛玻璃")
                 : theme == SettingsStore.THEME_LIQUID ? Loc.t(getContext(), "液态玻璃")
-                : theme == SettingsStore.THEME_ART ? Loc.t(getContext(), "跟随封面") : Loc.t(getContext(), "深色");
+                : theme == SettingsStore.THEME_ART ? Loc.t(getContext(), "跟随封面")
+                : theme == SettingsStore.THEME_OLED ? Loc.t(getContext(), "纯黑") : Loc.t(getContext(), "深色");
         p.setColor(0x66000000);
         r.set(dp(12), h - dp(24), dp(12) + dp(54), h - dp(10));
         c.drawRoundRect(r, dp(7), dp(7), p);

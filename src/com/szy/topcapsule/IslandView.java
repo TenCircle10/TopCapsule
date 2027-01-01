@@ -14,6 +14,9 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.SystemClock;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -130,18 +133,13 @@ public class IslandView extends View implements IslandController.Host {
 
     // ---- 手势 ----
     private boolean expanded = false;
-    private float downX, downY;
-    private boolean longPressFired;
     private boolean seekDrag;
     /** 本组手势已经用来拉通知栏，别再当点击处理 */
-    private boolean shadeFired;
     /** 空闲时直接拖动胶囊调整位置 */
-    private boolean dragMove;
     /** 长按震动确认「已按住」后才允许拖动，避免普通点击被误判为位置调整 */
-    private boolean dragArmed = false;
     private final Runnable armDragRun = new Runnable() {
         @Override public void run() {
-            dragArmed = true;
+            gs.dragArmed = true;
             ui.removeCallbacks(longPressRun);
             if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         }
@@ -149,33 +147,24 @@ public class IslandView extends View implements IslandController.Host {
     private float dragBaseOffX, dragBaseOffY;
     /** 横向滑动手势：向内收起 / 隐藏胶囊，向外唤出 / 展开卡片 */
     /** 手指是否超过单击滑动阈值；超过后绝不再当单击处理 */
-    private boolean gestureMoved = false;
-    private boolean swipeActive = false;
     private boolean swipeInward = false;
-    private boolean swipeConsumed = false;
     /** 横滑跟手进度 0~1（有符号增量累计，反向滑直接回退，绝不会越过起点又缩成竖条） */
-    private float swipeProgress = 0f;
     /** 上一次 MOVE 的 X，用于计算有符号增量位移 */
-    private float lastSwipeX = 0f;
     /** 跟手收拢到窄于阈值时的上浮渐隐进度 0~1 */
-    private float swipeFade = 0f;
     /** 是否从胶囊两端起手：两端严格 1:1，中间侧先快追手再缓收 */
-    private boolean swipeFromEdge = false;
     /** 双灵动岛：主岛 + 右侧小圆球；点击圆球左右槽位互换大小，中心位置不变 */
     private boolean dualSwapped = false;
-    private boolean dotTap = false;
-    private boolean pressedAny = false;
     private float dualLeftCx = 0f, dualRightCx = 0f, dualFullW = 0f;
+    private float btBallCx = 0f, btBallCy = 0f, btBallD = 0f;
+    private boolean btBallVisible = false;
     private float dualDotD = dp(34f);
-    private android.view.VelocityTracker swipeVt;
     /** 收起/展开动画进行中：直接由宽度 eng.wS 弹簧驱动卷轴开合，避免双弹簧叠加导致展不到目标宽度 */
+    /** 手势状态：见 IslandGestures（解耦第 3 步） */
+    private final IslandGestures gs = new IslandGestures();
     private boolean hideAnimating = false;
     private boolean collapseAnimating = false;
     /** 手势主轴锁定：1 横滑  2 上滑；上滑容许左右偏移，先触发的主轴胜出 */
-    private int gestureAxis = 0;
     /** 上滑手势（独立设置项，与长按拖动/下拉展开/横滑互不冲突） */
-    private boolean upSwipeActive = false;
-    private float upSwipeAmount = 0f;
     /** 收起态宽度目标：卡片向内收拢到此宽度后直接切回小胶囊，不再向外弹一下 */
     private float lastCollapsedW = 0f;
     /** 隐藏时「边往上走边渐隐」的进度 0~1，像退回状态栏 */
@@ -196,11 +185,14 @@ public class IslandView extends View implements IslandController.Host {
     };
     /** 控件按压回弹与整体挤压回弹（参考 ColorOS 柔性反馈 / HyperOS 触感协同） */
     private final RectF seekBar = new RectF();
+    private final RectF hpArc = new RectF();
+    private String audioRouteName = null;
+    private long audioRouteAt = 0L;
     private final RectF seekHit = new RectF();
 
     private final Runnable longPressRun = new Runnable() {
         @Override public void run() {
-            longPressFired = true;
+            gs.longPressFired = true;
             if (!expanded) doLongAction();
         }
     };
@@ -223,7 +215,6 @@ public class IslandView extends View implements IslandController.Host {
         }
     }
     private final List<Btn> btns = new ArrayList<>();
-    private int pressedIdx = -1;
 
     private long frameClock = 0;
     private long startNs = 0, lastNs = 0;
@@ -308,6 +299,7 @@ public class IslandView extends View implements IslandController.Host {
             hideAnimating = false;
             swipeHidden = true;
             expanded = false;
+            ctl.viewExpanded = false;   // 同步给后台：展开期间媒体刷新不抢切状态
             ui.removeCallbacks(autoCollapseRun);
             eng.wS.jumpTo(0f);
             // 画面已完全不可见，直接归零，避免隐藏后 eng.aS 空转及再次唤出时 alpha 错层
@@ -337,12 +329,12 @@ public class IslandView extends View implements IslandController.Host {
         // hideBase 仅用于日志诊断前的宽度基准，渐隐统一走 swipeFadeStart()
         float vanishW = dp(24);
         float fs = swipeFadeStart();
-        float followW = (float) eng.wS.position * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
+        float followW = (float) eng.wS.position * (gs.swipeActive ? Math.max(0.02f, 1f - gs.swipeProgress) : 1f);
         // 跟手与松手收拢共用同一条「上浮渐隐」曲线，切换瞬间 alpha / 上移量完全连续
         float shrinkW = hideAnimating ? (float) eng.wS.position : followW;
-        float lift = (!expanded && (swipeActive || hideAnimating))
+        float lift = (!expanded && (gs.swipeActive || hideAnimating))
                 ? clamp01((fs - shrinkW) / Math.max(dp(1), fs - vanishW)) : 0f;
-        swipeFade = swipeActive ? lift : 0f;
+        gs.swipeFade = gs.swipeActive ? lift : 0f;
         riseOut = hideAnimating ? lift : 0f;
         pillTop = computePillTop() - dp(18) * lift;
 
@@ -482,6 +474,9 @@ public class IslandView extends View implements IslandController.Host {
     }
 
     private void retargetAll() {
+        // 收拢/隐藏动画进行中不允许外部状态刷新改写弹簧目标：
+        // 否则媒体每次回调都会把宽度目标拉回展开宽度，卡在「小条」后被弹回大条
+        if (collapseAnimating || hideAnimating) return;
         int s = expanded && ctl.state == IslandController.ST_NONE ? IslandController.ST_QUICK : ctl.state;
         computeTargets(s);
     }
@@ -582,6 +577,7 @@ public class IslandView extends View implements IslandController.Host {
                 case IslandController.ST_TIMER: th = dp(200); break;
                 case IslandController.ST_NOTIF: th = dp(168); break;
                 case IslandController.ST_QUICK: th = dp(168); break;
+                case IslandController.ST_BT: th = dp(210); break;
                 case IslandController.ST_CHARGING: th = dp(182); break;
                 case IslandController.ST_VOLUME: th = dp(168); break;
                 case IslandController.ST_HEADSET:
@@ -701,8 +697,9 @@ public class IslandView extends View implements IslandController.Host {
     // ================= 主题 =================
 
     private void resolveTheme() {
-        // 分应用外观：当前前台应用可覆盖主题与强调色，未设置时回退到全局
-        theme = st.themeForApp(ctl.foregroundPkg);
+        // 分应用外观：当前前台应用可覆盖主题与强调色，未设置时回退到全局；
+        // 黑夜模式（跟随系统 / 夜间定时）在合并后生效，手动 OLED 优先级最高
+        theme = st.applyAutoDark(st.themeForApp(ctl.foregroundPkg));
         switch (theme) {
             case SettingsStore.THEME_LIGHT:
                 colText = 0xFF0B0B0F;
@@ -850,6 +847,11 @@ public class IslandView extends View implements IslandController.Host {
                 bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
                         new int[]{0xCC384A61, 0x99141C28}, null, Shader.TileMode.CLAMP));
                 break;
+            case SettingsStore.THEME_OLED:
+                // OLED 纯黑：纯黑底省电
+                bgPaint.setShader(null);
+                bgPaint.setColor(0xFF000000);
+                break;
             case SettingsStore.THEME_ART:
                 bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
                         new int[]{mix(accent, 0xFF1C1C22, 0.52f), mix(accent, 0xFF060608, 0.86f)},
@@ -950,6 +952,7 @@ public class IslandView extends View implements IslandController.Host {
         int s = ctl.state;
         if (expanded && s == IslandController.ST_NONE) s = IslandController.ST_QUICK;
         drawOneIsland(canvas, s, overall, curW, pillCx);
+        drawBatteryBall(canvas, overall);
     }
 
     /**
@@ -958,7 +961,7 @@ public class IslandView extends View implements IslandController.Host {
      * 小球直径与竖直中心均严格等于当前胶囊高度，主题色跟随胶囊强调色。
      */
     private void drawDualIslands(Canvas canvas) {
-        float shrink = swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f;
+        float shrink = gs.swipeActive ? Math.max(0.02f, 1f - gs.swipeProgress) : 1f;
         float fullW = Math.max(idleW(), curW) * shrink;
         float ballD = curH * shrink;              // 与胶囊厚度完全一致
         float gap = dp(8) * shrink;
@@ -985,6 +988,43 @@ public class IslandView extends View implements IslandController.Host {
         } else {
             drawSatelliteDot(canvas, cxr, cy, ballD * (1f + 0.18f * mid), accentUi, overall);
         }
+        drawBatteryBall(canvas, overall);
+    }
+
+    /** 蓝牙电量小球：有已连接蓝牙设备时出现在胶囊一侧，点击展开蓝牙电量卡 */
+    private void drawBatteryBall(Canvas c, float overall) {
+        btBallVisible = false;
+        if (expanded || swipeHidden) return;
+        if (!BtDevices.hasAny()) return;
+        boolean dual = ctl.secondaryState != IslandController.ST_NONE;
+        boolean rightSide = dual && dualSwapped;
+        float d = Math.min(curH, idleH()) * 0.78f;
+        float cy = pillTop + curH / 2f;
+        float edge;
+        if (dual) {
+            float dotX = clamp01((float) eng.dualSwapS.position) < 0.5f ? dualLeftCx : dualRightCx;
+            rightSide = dotX < pillCx;
+            edge = rightSide ? dualRightCx + dualFullW / 2f : dualLeftCx - dualFullW / 2f;
+        } else {
+            edge = pillCx - curW / 2f;
+        }
+        float cx = rightSide ? edge + dp(7) + d / 2f : edge - dp(7) - d / 2f;
+        float minC = winW > 0 ? dp(6) : dp(6);
+        float maxC = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(6);
+        cx = Math.max(minC + d / 2f, Math.min(maxC - d / 2f, cx));
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFF0B0B0F);
+        p.setAlpha((int) (248 * overall));
+        c.drawCircle(cx, cy, d / 2f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        p.setColor(0x55FFFFFF);
+        p.setAlpha((int) (200 * overall));
+        c.drawCircle(cx, cy, d / 2f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setAlpha(255);
+        btBallCx = cx; btBallCy = cy; btBallD = d; btBallVisible = true;
     }
 
     private void drawSatelliteDot(Canvas c, float cx, float cy, float d, int color, float a) {
@@ -1013,9 +1053,9 @@ public class IslandView extends View implements IslandController.Host {
     /** 绘制单个胶囊（单岛与双岛槽位复用） */
     private void drawOneIsland(Canvas canvas, int s, float overall, float w0, float cx0) {
         resolveTheme();
-        float reveal = swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f;
+        float reveal = gs.swipeActive ? Math.max(0.02f, 1f - gs.swipeProgress) : 1f;
         float a = clamp01((float) eng.cS.position);
-        if (swipeHidden && swipeActive) {
+        if (swipeHidden && gs.swipeActive) {
             overall = Math.max(overall, reveal);
             a = Math.max(a, reveal);
         }
@@ -1025,9 +1065,9 @@ public class IslandView extends View implements IslandController.Host {
         float bs = clamp01((float) eng.bumpS.position);
         float availW = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(8);
         float press = (expanded && bs < 1f) ? 1f + 0.06f * (1f - bs) : 1f;
-        float squish = swipeActive ? 1f + 0.12f * swipeProgress * (1f - 0.35f * swipeProgress) : 1f;
+        float squish = gs.swipeActive ? 1f + 0.12f * gs.swipeProgress * (1f - 0.35f * gs.swipeProgress) : 1f;
         float w = Math.min(w0 * reveal * press, availW);
-        if (swipeActive && !expanded) w = Math.max(w, dp(24));
+        if (gs.swipeActive && !expanded) w = Math.max(w, dp(24));
         float h = curH * squish * Math.max(0.85f, bs);
         float r = Math.min(curR, w / 2f);
         rect.set(pillCx - w / 2, pillTop, pillCx + w / 2, pillTop + h);
@@ -1346,8 +1386,34 @@ public class IslandView extends View implements IslandController.Host {
         float tLeft = iconR.right + dp(8 * hs);
         float tRight = right - dp(8 * hs) - barsW - dp(5 * hs);
         float maxW = Math.max(dp(10), tRight - tLeft);
-        text(c, ctl.trackTitle == null ? tr("正在播放") : ctl.trackTitle, tLeft, cy, 11.5f * hs,
-                colText, true, Paint.Align.LEFT, a, maxW);
+        // 窄条：歌名与歌词同字号 13sp，中间一道竖线分隔；歌词不显示译文
+        String title = ctl.trackTitle == null ? tr("正在播放") : ctl.trackTitle;
+        String lyric = ctl.trackEmbeddedLyric;
+        if (lyric == null || lyric.isEmpty()) {
+            try {
+                String[] ls = Lyrics.lines;
+                int li = Lyrics.indexAtExact(ctl.estPosition());
+                if (ls != null && li >= 0 && li < ls.length && ls[li] != null && !ls[li].isEmpty()) lyric = ls[li];
+            } catch (Throwable ignored) {}
+        }
+        boolean hasLyric = lyric != null && !lyric.isEmpty();
+        float fsp = 13f * hs;
+        tx.setTextSize(spx(fsp));
+        tx.setTypeface(tfBold);
+        CharSequence tOut = TextUtils.ellipsize(title, tx,
+                Math.max(dp(10), maxW * (hasLyric ? 0.42f : 1f)), TextUtils.TruncateAt.END);
+        text(c, tOut, tLeft, cy, fsp, colText, true, Paint.Align.LEFT, a, 0);
+        if (hasLyric) {
+            float used = widthOf(tOut, fsp, true);
+            float sepW = widthOf("|", fsp, false);
+            float sx = tLeft + used + dp(5);
+            float lw2 = tRight - sx;
+            if (lw2 > sepW + dp(10)) {
+                text(c, "|", sx, cy, fsp, colSub, false, Paint.Align.LEFT, a * 0.55f, 0);
+                text(c, lyric, sx + sepW + dp(5), cy, fsp, colSub, false,
+                        Paint.Align.LEFT, a * 0.9f, lw2 - sepW - dp(5));
+            }
+        }
 
         float ex = right - dp(10 * hs);
         int n = 4;
@@ -1729,6 +1795,10 @@ public class IslandView extends View implements IslandController.Host {
                         Paint.Align.CENTER, a, w - 2 * pad);
                 break;
             }
+            case IslandController.ST_BT: {
+                drawBtCard(c, left, top, w, h, a);
+                break;
+            }
             case IslandController.ST_QUICK: {
                 text(c, tr("快捷操作"), left + pad, top + dp(20), 10.5f, colSub, false,
                         Paint.Align.LEFT, a, w - 2 * pad);
@@ -1789,6 +1859,107 @@ public class IslandView extends View implements IslandController.Host {
         act.run();
     }
 
+    // ================= 蓝牙电量卡 =================
+
+    private void drawBtCard(Canvas c, float left, float top, float w, float h, float a) {
+        float pad = dp(18);
+        drawCardBg(c, left, top, w, h, a);
+        drawChevron(c, left + pad + dp(5), top + dp(27), dp(7f), colText, a * 0.7f);
+        text(c, tr("蓝牙设备"), left + pad + dp(20), top + dp(27), 9.5f, colText,
+                false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(40));
+        Btn close = mkBtn(left + pad - dp(6), top + dp(12), dp(64), dp(30), "", 0,
+                new Runnable() { public void run() { collapse(); } }, false);
+        close.style = 4;
+        btns.add(close);
+
+        List<BtDevices.Dev> devs = BtDevices.devices();
+        if (devs.isEmpty()) {
+            text(c, tr("未连接蓝牙设备"), left + w / 2f, top + h / 2f + dp(6), 12f, colSub,
+                    false, Paint.Align.CENTER, a, w - 2 * pad);
+            return;
+        }
+        int n = Math.min(4, devs.size());
+        float rowH = dp(38);
+        float y0 = top + dp(52);
+        for (int i = 0; i < n; i++) {
+            BtDevices.Dev d = devs.get(i);
+            float cy = y0 + rowH * i + rowH / 2f;
+            float ringC = left + pad + dp(15);
+            float rr = dp(13);
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(2.6f));
+            p.setColor(colTrack);
+            p.setAlpha((int) (255 * a));
+            c.drawCircle(ringC, cy, rr, p);
+            if (d.level >= 0) {
+                int col = d.level <= 20 ? 0xFFFF453A : (d.level <= 50 ? 0xFFFFB300 : accentUi);
+                p.setColor(col);
+                p.setAlpha((int) (255 * a));
+                hpArc.set(ringC - rr, cy - rr, ringC + rr, cy + rr);
+                c.drawArc(hpArc, -90f, 360f * d.level / 100f, false, p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            p.setAlpha(255);
+            int iconCol = d.level >= 0 ? colText : colSub;
+            if (d.pen) drawPenIcon(c, ringC, cy, dp(6.5f), iconCol, a);
+            else drawHeadsetIcon(c, ringC, cy, dp(5.2f), iconCol, a);
+            float tx0 = ringC + rr + dp(12);
+            text(c, d.name, tx0, cy - (d.level >= 0 ? dp(6) : 0), 12.5f, colText,
+                    false, Paint.Align.LEFT, a, left + w - pad - tx0);
+            if (d.level >= 0) {
+                text(c, d.level + "%", tx0, cy + dp(9), 9.5f, colSub,
+                        false, Paint.Align.LEFT, a, left + w - pad - tx0);
+            }
+        }
+        if (devs.size() > 4) {
+            text(c, Loc.fmt(getContext(), "…还有 %d 台设备", devs.size() - 4),
+                    left + w / 2f, y0 + rowH * 4 + dp(10), 9.5f, colSub,
+                    false, Paint.Align.CENTER, a, w - 2 * pad);
+        }
+    }
+
+    /** 触控笔图标：斜杆 + 笔尖圆点 */
+    private void drawPenIcon(Canvas c, float cx, float cy, float s, int color, float a) {
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.34f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(color);
+        p.setAlpha((int) (255 * a));
+        c.drawLine(cx - s * 0.55f, cy + s * 0.55f, cx + s * 0.45f, cy - s * 0.45f, p);
+        p.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx + s * 0.62f, cy - s * 0.62f, s * 0.20f, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setAlpha(255);
+    }
+
+    private void drawCardBg(Canvas c, float left, float top, float w, float h, float a) {
+        int pbg = st.panelBg();
+        if (pbg == SettingsStore.PANEL_BG_NONE) {
+        } else if (pbg == SettingsStore.PANEL_BG_SOLID) {
+            dstRect.set(left, top, left + w, top + h);
+            p.setShader(null);
+            p.setColor(st.panelBgColor());
+            p.setAlpha((int) (255 * a * st.bgAlpha()));
+            c.drawRect(dstRect, p);
+            p.setAlpha(255);
+        } else {
+            drawMusicBackdrop(c, left, top, w, h, a);
+        }
+    }
+
+    /** 点小球展开蓝牙电量卡 */
+    private void openBt() {
+        eng.beginOpen();
+        IslandActions.cancelTransientRestore();
+        expanded = true;
+        ctl.viewExpanded = true;   // 同步给后台：展开期间媒体刷新不抢切状态
+        ctl.setState(IslandController.ST_BT, 0);
+        retargetAll();
+        startLoop();
+    }
+
     // ================= 音乐卡（模糊封面 + 模糊歌词） =================
 
     private void drawMusicCard(Canvas c, float left, float top, float w, float h, float a) {
@@ -1807,11 +1978,40 @@ public class IslandView extends View implements IslandController.Host {
             drawMusicBackdrop(c, left, top, w, h, a);
         }
 
-        // 顶部：收起箭头 + 应用名 + 律动条
+        // 顶部：收起箭头 + 应用名 + 耳机徽章 + 律动条
         drawChevron(c, left + pad + dp(5), top + dp(27), dp(7f), colText, a * 0.7f);
-        text(c, ctl.appLabel == null ? tr("正在播放") : ctl.appLabel, left + pad + dp(20), top + dp(27),
+        String appLbl = ctl.appLabel == null ? tr("正在播放") : ctl.appLabel;
+        text(c, appLbl, left + pad + dp(20), top + dp(27),
                 9.5f, colText, false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(56));
         if (ctl.playing) drawBars(c, left + w - pad - dp(6), top + dp(27), a);
+        // 播放中且音频输出为耳机时：徽章挂右上角、律动条左侧，纯展示不可点；窄条不显示
+        if (ctl.playing) {
+            String hp = headphoneName();
+            if (hp != null) {
+                float iconS = dp(4.2f);
+                float fixed = dp(9) + iconS * 2 + dp(5) + dp(9);
+                float badgeRight = left + w - pad - dp(6) - dp(17);   // 律动条左缘再留 8dp
+                float avail = badgeRight - (left + pad + dp(20) + widthOf(appLbl, 9.5f, false)) - fixed - dp(8);
+                if (avail >= dp(16)) {
+                    tx.setTextSize(spx(8.5f));
+                    tx.setTypeface(tfNormal);
+                    CharSequence name = TextUtils.ellipsize(hp, tx, Math.min(avail, dp(84)),
+                            TextUtils.TruncateAt.END);
+                    float bw = fixed + widthOf(name, 8.5f, false);
+                    float bx = badgeRight - bw;
+                    float bh = dp(16);
+                    p.setShader(null);
+                    p.setColor(0x24FFFFFF);
+                    p.setAlpha((int) (255 * a));
+                    c.drawRoundRect(bx, top + dp(27) - bh / 2f, bx + bw, top + dp(27) + bh / 2f,
+                            bh / 2f, bh / 2f, p);
+                    float icx = bx + dp(9) + iconS;
+                    drawHeadsetIcon(c, icx, top + dp(27), iconS, colSub, a);
+                    text(c, name, icx + iconS + dp(5), top + dp(27), 8.5f, colSub,
+                            false, Paint.Align.LEFT, a, widthOf(name, 8.5f, false) + dp(6));
+                }
+            }
+        }
 
         Btn close = mkBtn(left + pad - dp(6), top + dp(12), dp(64), dp(30), "", 0,
                 new Runnable() { public void run() { collapse(); } }, false);
@@ -1867,7 +2067,7 @@ public class IslandView extends View implements IslandController.Host {
             text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, lx, top + dp(82), 10.5f,
                     colSub, false, Paint.Align.LEFT, a, lw);
             // 歌词与歌名/歌手左对齐并右移，避开封面正下方区域（封面正下方留空）
-            drawLyrics(c, lx, top + dp(94), lw, dp(32), a);
+            drawLyrics(c, lx, top + dp(94), lw, dp(44), a);
         } else {
             drawLyrics(c, lx, top + dp(42), lw, dp(102), a);
             float ty = top + dp(158);
@@ -1930,6 +2130,56 @@ public class IslandView extends View implements IslandController.Host {
         btns.add(next);
 
         drawBtnRow(c, a);
+    }
+
+    /** 当前音频输出设备名：蓝牙 / 有线 / USB 耳机；内置扬声器等返回 null（2 秒缓存避免逐帧查询） */
+    private String headphoneName() {
+        long now = SystemClock.elapsedRealtime();
+        if (audioRouteName != null && now - audioRouteAt < 2000L) return audioRouteName;
+        audioRouteAt = now;
+        audioRouteName = null;
+        try {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return null;
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                boolean hp = t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || t == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || t == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || t == AudioDeviceInfo.TYPE_USB_HEADSET
+                        || t == AudioDeviceInfo.TYPE_USB_DEVICE
+                        || t == AudioDeviceInfo.TYPE_USB_ACCESSORY;
+                if (!hp) continue;
+                String n = d.getProductName() != null ? d.getProductName().toString() : "";
+                if (n.isEmpty()) {
+                    n = tr(t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                            || t == AudioDeviceInfo.TYPE_WIRED_HEADSET ? "有线耳机" : "蓝牙耳机");
+                }
+                audioRouteName = n;
+                break;
+            }
+        } catch (Throwable ignored) {}
+        return audioRouteName;
+    }
+
+    /** 耳机图标：上半弧头梁 + 左右耳罩 */
+    private void drawHeadsetIcon(Canvas c, float cx, float cy, float s, int color, float a) {
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(s * 0.34f);
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(color);
+        p.setAlpha((int) (255 * a));
+        hpArc.set(cx - s, cy - s * 0.2f, cx + s, cy + s * 1.8f);
+        c.drawArc(hpArc, 180f, 180f, false, p);
+        p.setStyle(Paint.Style.FILL);
+        float cupW = s * 0.62f;
+        hpArc.set(cx - s - cupW / 2f, cy + s * 0.35f, cx - s + cupW / 2f, cy + s * 1.55f);
+        c.drawRoundRect(hpArc, cupW / 2f, cupW / 2f, p);
+        hpArc.set(cx + s - cupW / 2f, cy + s * 0.35f, cx + s + cupW / 2f, cy + s * 1.55f);
+        c.drawRoundRect(hpArc, cupW / 2f, cupW / 2f, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
     }
 
     /** 卡片底：封面高斯模糊 + 主题化蒙版（浅色主题压白，深色主题压暗） */
@@ -2028,7 +2278,7 @@ public class IslandView extends View implements IslandController.Host {
             float centerY = yTop + height / 2f;
             int save = c.save();
             c.clipRect(x - dp(2), yTop, x + width + dp(6), yTop + height);
-            text(c, embedded, x, centerY, 16f * sc, colText, false,
+            text(c, embedded, x, centerY, 14f * sc, colText, false,
                     Paint.Align.LEFT, a, width + dp(6));
             c.restoreToCount(save);
             return;
@@ -2047,13 +2297,13 @@ public class IslandView extends View implements IslandController.Host {
         String trLine = st.lyricsTranslation() && Lyrics.translations != null
                 && idx < Lyrics.translations.length ? Lyrics.translations[idx] : null;
         boolean hasTr = trLine != null && !trLine.isEmpty();
-        float yMain = centerY - (hasTr ? dp(9) : 0);
+        float yMain = centerY - (hasTr ? dp(10) : 0);
         float textW = width + dp(6);
         int save = c.save();
         c.clipRect(x - dp(2), yTop, x + width + dp(6), yTop + height);
         if (st.lyricsLines() == 1) {
             // 多行模式：按时间戳直接定位当前句，上下句虚化（整首解析缓存后无需逐帧匹配）
-            float lineH = dp(22);
+            float lineH = dp(24);
             int first = Math.max(0, idx - 2), last = Math.min(ls.length - 1, idx + 3);
             for (int i = first; i <= last; i++) {
                 String ln = ls[i];
@@ -2066,10 +2316,10 @@ public class IslandView extends View implements IslandController.Host {
                 al *= clamp01((yTop + height - ly) / dp(13));
                 if (al <= 0.02f) continue;
                 float k = clamp01((Math.abs(d) - 1.02f) / 0.38f);
-                if (k < 0.995f) text(c, ln, x, ly, 13f * sc, colText, false, Paint.Align.LEFT, al * (1f - k), textW);
-                if (k > 0.005f) drawBlurLine(c, ln, x, ly, 13f * sc, colText, al * k, textW);
+                if (k < 0.995f) text(c, ln, x, ly, 14f * sc, colText, false, Paint.Align.LEFT, al * (1f - k), textW);
+                if (k > 0.005f) drawBlurLine(c, ln, x, ly, 14f * sc, colText, al * k, textW);
                 if (i == idx && hasTr) {
-                    text(c, trLine, x, ly + dp(14), 10.5f * sc, colSub, false,
+                    text(c, trLine, x, ly + dp(15), 12f * sc, colSub, false,
                             Paint.Align.LEFT, al, textW);
                 }
             }
@@ -2080,11 +2330,11 @@ public class IslandView extends View implements IslandController.Host {
         if (wt != null && idx < wt.length && wt[idx] != null && wt[idx].length == line.length()) {
             int n = 0;
             while (n < line.length() && wt[idx][n] <= pos) n++;
-            text(c, line, x, yMain, 16f * sc, colSub, false, Paint.Align.LEFT, a * 0.85f, textW);
+            text(c, line, x, yMain, 14f * sc, colSub, false, Paint.Align.LEFT, a * 0.85f, textW);
             if (n > 0) {
                 String prefix = line.substring(0, n);
-                text(c, prefix, x, yMain, 16f * sc, onMusic(), true, Paint.Align.LEFT, a, textW);
-                float px = x + widthOf(prefix, 16f * sc, true);
+                text(c, prefix, x, yMain, 14f * sc, onMusic(), true, Paint.Align.LEFT, a, textW);
+                float px = x + widthOf(prefix, 14f * sc, true);
                 p.setColor(accentUi);
                 p.setAlpha((int) (170 * a));
                 c.drawCircle(px, yMain + dp(8), dp(1.6f), p);
@@ -2094,7 +2344,7 @@ public class IslandView extends View implements IslandController.Host {
             text(c, line, x, yMain, 16f * sc, colText, false, Paint.Align.LEFT, a, textW);
         }
         if (hasTr) {
-            text(c, trLine, x, centerY + dp(13), 11.5f * sc, colSub, false,
+            text(c, trLine, x, centerY + dp(13), 12f * sc, colSub, false,
                     Paint.Align.LEFT, a * 0.85f, textW);
         }
         c.restoreToCount(save);
@@ -2282,7 +2532,7 @@ public class IslandView extends View implements IslandController.Host {
     private void drawBtnRow(Canvas c, float a) {
         for (int i = 0; i < btns.size(); i++) {
             Btn b = btns.get(i);
-            boolean pressed = i == pressedIdx;
+            boolean pressed = i == gs.pressedIdx;
             float rad = b.b.height() / 2f;
             if (pressed) {
                 float sc = Math.max(0.86f, (float) eng.pressS.position);
@@ -2719,13 +2969,13 @@ public class IslandView extends View implements IslandController.Host {
      * 越过最初按下点再往外也不会再次缩回；越接近收拢阻力越大，带橡皮筋手感。
      */
     private void followInwardSwipe(float x) {
-        float dir = downX < pillCx ? 1f : -1f;
-        float step = (x - lastSwipeX) * dir;
-        lastSwipeX = x;
+        float dir = gs.downX < pillCx ? 1f : -1f;
+        float step = (x - gs.lastSwipeX) * dir;
+        gs.lastSwipeX = x;
         float baseW = Math.max(dp(40), expanded ? curW : idleW());
         // 两端起手严格 1:1；从靠中间的两侧起手则先快速追上手，再渐进加阻尼慢慢向内收
-        float gain = eng.followGain(swipeFromEdge, swipeProgress);
-        swipeProgress = Math.max(0f, Math.min(1f, swipeProgress + step * gain / baseW));
+        float gain = eng.followGain(gs.swipeFromEdge, gs.swipeProgress);
+        gs.swipeProgress = Math.max(0f, Math.min(1f, gs.swipeProgress + step * gain / baseW));
     }
 
     @Override public boolean onTouchEvent(MotionEvent ev) {
@@ -2738,41 +2988,27 @@ public class IslandView extends View implements IslandController.Host {
         }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
-                downX = x;
-                downY = y;
-                dotTap = false;
-                pressedAny = false;
+                gs.beginPoint(x, y);
                 if (!expanded && ctl.secondaryState != IslandController.ST_NONE) {
                     float p = clamp01((float) eng.dualSwapS.position);
                     float dotX = p < 0.5f ? dualLeftCx : dualRightCx;
                     if (Math.abs(x - dotX) < dualDotD * 0.8f
                             && Math.abs(y - (pillTop + curH / 2f)) < dualDotD * 0.9f) {
-                        dotTap = true;
+                        gs.dotTap = true;
                         return true;
                     }
                 }
-                longPressFired = false;
-                shadeFired = false;
-                dragMove = false;
-                dragArmed = false;
+                if (!expanded && btBallVisible
+                        && Math.abs(x - btBallCx) < btBallD * 0.75f
+                        && Math.abs(y - btBallCy) < btBallD * 0.75f) {
+                    gs.btTap = true;
+                    return true;
+                }
+                gs.beginRest(ev);
                 ui.removeCallbacks(armDragRun);
-                swipeActive = false;
-                swipeConsumed = false;
-                swipeProgress = 0f;
-                swipeFromEdge = false;
-                lastSwipeX = 0f;
-                swipeFade = 0f;
-                gestureMoved = false;
-                gestureAxis = 0;
-                upSwipeActive = false;
-                upSwipeAmount = 0f;
                 hideAnimating = false;
                 collapseAnimating = false;
-                if (swipeVt != null) { swipeVt.recycle(); swipeVt = null; }
-                swipeVt = android.view.VelocityTracker.obtain();
-                swipeVt.addMovement(ev);
                 tapSecondPending = false;
-                pressedIdx = -1;
                 long now = android.os.SystemClock.uptimeMillis();
                 // 单击已经立即执行，这里只识别紧接着的第二击（双击动作）
                 tapSecondPending = lastTapCollapsed
@@ -2796,13 +3032,12 @@ public class IslandView extends View implements IslandController.Host {
                     return true;
                 }
                 if (expanded) {
-                    pressedIdx = hitBtn(x, y);
-                    pressedAny = pressedIdx >= 0;
-                    if (pressedIdx >= 0) {
-                        int hit = pressedIdx;
+                    gs.pressedIdx = hitBtn(x, y);
+                    gs.pressedAny = gs.pressedIdx >= 0;
+                    if (gs.pressedIdx >= 0) {
+                        // 只缩放被按的按钮本身；不再挤压整卡（bumpS 会把整卡高度瞬缩 8%，观感是抖动）
                         eng.pressS.jumpTo(0.94f);
                         eng.pressS.setTarget(0.94f);
-                        eng.bumpS.jumpTo(0.92f);
                         startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         // 轻触时给下方控件一个可见的按压反馈
@@ -2819,26 +3054,26 @@ public class IslandView extends View implements IslandController.Host {
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
-                if (swipeVt != null) swipeVt.addMovement(ev);
+                if (gs.swipeVt != null) gs.swipeVt.addMovement(ev);
                 if (seekDrag) {
                     seekFrac = clamp01((x - seekBar.left) / Math.max(1f, seekBar.width()));
                     invalidate();
                     return true;
                 }
-                float mdx = x - downX, mdy = y - downY;
+                float mdx = x - gs.downX, mdy = y - gs.downY;
                 if (GestureMath.movedBeyondTap(mdx, mdy, dp(12))) {
-                    gestureMoved = true;
+                    gs.gestureMoved = true;
                     ui.removeCallbacks(longPressRun);
-                    if (!dragArmed) ui.removeCallbacks(armDragRun);  // 必须静止按住 1.1s 才武装拖动
+                    if (!gs.dragArmed) ui.removeCallbacks(armDragRun);  // 必须静止按住 1.1s 才武装拖动
                 }
                 boolean upEnabled = st.gestureSwipeUp() != 4
                         || (expanded && st.gestureExpandedSwipeUp() != 5);
-                gestureAxis = GestureMath.lockAxis(mdx, mdy, gestureAxis, upEnabled);
+                gs.gestureAxis = GestureMath.lockAxis(mdx, mdy, gs.gestureAxis, upEnabled);
                 // 隐藏状态：在热区任意位置横划一道即可唤出小胶囊（不直接展开）
                 if (swipeHidden) {
-                    if (!swipeConsumed && Math.abs(mdx) > dp(16)
+                    if (!gs.swipeConsumed && Math.abs(mdx) > dp(16)
                             && Math.abs(mdx) > Math.abs(mdy) * 1.1f) {
-                        swipeConsumed = true;
+                        gs.swipeConsumed = true;
                         swipeHidden = false;
                         lastTapTime = 0;
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
@@ -2853,79 +3088,79 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (expanded) {
                     if (Math.abs(mdx) > dp(14) || Math.abs(mdy) > dp(14)) ui.removeCallbacks(longPressRun);
-                    if (!upSwipeActive && !swipeActive && gestureAxis == 2
+                    if (!gs.upSwipeActive && !gs.swipeActive && gs.gestureAxis == 2
                             && mdy < -dp(18) && st.gestureExpandedSwipeUp() != 5) {
-                        upSwipeActive = true;
-                        pressedIdx = -1;
+                        gs.upSwipeActive = true;
+                        gs.pressedIdx = -1;
                         ui.removeCallbacks(longPressRun);
                         startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     }
-                    if (upSwipeActive) {
-                        upSwipeAmount = clamp01(-mdy / dp(56));
-                        eng.bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
+                    if (gs.upSwipeActive) {
+                        gs.upSwipeAmount = clamp01(-mdy / dp(56));
+                        eng.bumpS.jumpTo(1f - 0.06f * gs.upSwipeAmount);
                         invalidate();
                         return true;
                     }
-                    if (pressedIdx >= 0 && Math.abs(mdx) > dp(10)) { pressedIdx = -1; invalidate(); }
+                    if (gs.pressedIdx >= 0 && Math.abs(mdx) > dp(10)) { gs.pressedIdx = -1; invalidate(); }
                     // 从卡片左右边缘向中间滑：卷轴式对称收起，松手到位才 collapse
-                    if (!swipeActive && !swipeConsumed && gestureAxis == 1
+                    if (!gs.swipeActive && !gs.swipeConsumed && gs.gestureAxis == 1
                             && Math.abs(mdx) > dp(14) && GestureMath.horizontalDominant(mdx, mdy)
-                            && Math.abs(downX - pillCx) > curW * 0.22f && isInward(downX, mdx)) {
-                        swipeActive = true;
+                            && Math.abs(gs.downX - pillCx) > curW * 0.22f && isInward(gs.downX, mdx)) {
+                        gs.swipeActive = true;
                         swipeInward = true;
-                        swipeProgress = 0f;
-                        swipeFromEdge = Math.abs(downX - pillCx) > curW * 0.28f;
-                        lastSwipeX = x;
+                        gs.swipeProgress = 0f;
+                        gs.swipeFromEdge = Math.abs(gs.downX - pillCx) > curW * 0.28f;
+                        gs.lastSwipeX = x;
                         ui.removeCallbacks(longPressRun);
                         startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     }
-                    if (swipeActive) {
+                    if (gs.swipeActive) {
                         followInwardSwipe(x);
                         invalidate();
                     }
                     return true;
                 }
-                if (!longPressFired && !dragArmed && !swipeActive && gestureAxis == 2
+                if (!gs.longPressFired && !gs.dragArmed && !gs.swipeActive && gs.gestureAxis == 2
                         && mdy < -dp(18) && st.gestureSwipeUp() != 4) {
-                    upSwipeActive = true;
+                    gs.upSwipeActive = true;
                     ui.removeCallbacks(longPressRun);
                     ui.removeCallbacks(armDragRun);
                     startLoop();
                     if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 }
-                if (upSwipeActive) {
-                    upSwipeAmount = clamp01(-mdy / dp(56));
-                    eng.bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
+                if (gs.upSwipeActive) {
+                    gs.upSwipeAmount = clamp01(-mdy / dp(56));
+                    eng.bumpS.jumpTo(1f - 0.06f * gs.upSwipeAmount);
                     invalidate();
                     return true;
                 }
-                if (!longPressFired) {
+                if (!gs.longPressFired) {
                     // 仅「从任意一端向中间」的横滑收起隐藏；向外滑不直接展开（展开靠单击）
-                    if (!swipeActive && !dragMove && gestureAxis == 1
+                    if (!gs.swipeActive && !gs.dragMove && gs.gestureAxis == 1
                             && Math.abs(mdx) > dp(16) && GestureMath.horizontalDominant(mdx, mdy)
-                            && Math.abs(downX - pillCx) > curW * 0.16f && isInward(downX, mdx)) {
-                        swipeActive = true;
+                            && Math.abs(gs.downX - pillCx) > curW * 0.16f && isInward(gs.downX, mdx)) {
+                        gs.swipeActive = true;
                         swipeInward = true;
-                        swipeProgress = 0f;
-                        swipeFromEdge = Math.abs(downX - pillCx) > curW * 0.28f;
-                        lastSwipeX = x;
+                        gs.swipeProgress = 0f;
+                        gs.swipeFromEdge = Math.abs(gs.downX - pillCx) > curW * 0.28f;
+                        gs.lastSwipeX = x;
                         ui.removeCallbacks(longPressRun);
                         ui.removeCallbacks(singleTapRun);
                         lastTapTime = 0;
                         startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     }
-                    if (swipeActive) {
+                    if (gs.swipeActive) {
                         followInwardSwipe(x);
                         invalidate();
                         return true;
                     }
                     // 手动拖动位置：必须先长按震动确认已按住，否则不算拖动
-                    if (dragArmed && st.dragMoveEnabled() && ctl.state == IslandController.ST_NONE) {
-                        if (!dragMove && (Math.abs(mdx) > dp(6) || Math.abs(mdy) > dp(6))) {
-                            dragMove = true;
+                    if (gs.dragArmed && st.dragMoveEnabled() && ctl.state == IslandController.ST_NONE) {
+                        if (!gs.dragMove && (Math.abs(mdx) > dp(6) || Math.abs(mdy) > dp(6))) {
+                            gs.dragMove = true;
                             ui.removeCallbacks(longPressRun);
                             ui.removeCallbacks(singleTapRun);
                             lastTapTime = 0;
@@ -2933,7 +3168,7 @@ public class IslandView extends View implements IslandController.Host {
                             dragBaseOffY = st.offsetY();
                             if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         }
-                        if (dragMove) {
+                        if (gs.dragMove) {
                             float dens = getResources().getDisplayMetrics().density;
                             float nx = Math.max(-400f, Math.min(400f, dragBaseOffX + mdx / dens));
                             float ny = Math.max(-250f, Math.min(400f, dragBaseOffY + mdy / dens));
@@ -2953,20 +3188,33 @@ public class IslandView extends View implements IslandController.Host {
             case MotionEvent.ACTION_CANCEL: {
                 ui.removeCallbacks(longPressRun);
                 ui.removeCallbacks(armDragRun);
-                if (dotTap) {
-                    dotTap = false;
+                if (gs.dotTap) {
+                    gs.dotTap = false;
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) toggleDualSwap();
                     return true;
                 }
-                dragArmed = false;
-                gestureAxis = 0;
-                if (upSwipeActive) {
-                    upSwipeActive = false;
-                    float p = upSwipeAmount;
-                    upSwipeAmount = 0f;
+                if (gs.btTap) {
+                    gs.btTap = false;
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP && st.hapticsEnabled()) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    }
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                        openBt();
+                        lastTapTime = 0;
+                        lastTapCollapsed = false;
+                    }
+                    invalidate();
+                    return true;
+                }
+                gs.dragArmed = false;
+                gs.gestureAxis = 0;
+                if (gs.upSwipeActive) {
+                    gs.upSwipeActive = false;
+                    float p = gs.upSwipeAmount;
+                    gs.upSwipeAmount = 0f;
                     float vy = 0f;
-                    if (swipeVt != null) {
-                        try { swipeVt.computeCurrentVelocity(1000); vy = -swipeVt.getYVelocity(); }
+                    if (gs.swipeVt != null) {
+                        try { gs.swipeVt.computeCurrentVelocity(1000); vy = -gs.swipeVt.getYVelocity(); }
                         catch (Throwable ignored) {}
                     }
                     eng.bumpS.retarget(1f, dp(60));
@@ -2981,35 +3229,35 @@ public class IslandView extends View implements IslandController.Host {
                     invalidate();
                     return true;
                 }
-                if (swipeHidden || swipeConsumed) {
-                    swipeConsumed = false;
-                    swipeProgress = 0f;
+                if (swipeHidden || gs.swipeConsumed) {
+                    gs.swipeConsumed = false;
+                    gs.swipeProgress = 0f;
                     return true;
                 }
-                if (swipeActive) {
-                    swipeActive = false;
-                    float mdx = x - downX, mdy = y - downY;
+                if (gs.swipeActive) {
+                    gs.swipeActive = false;
+                    float mdx = x - gs.downX, mdy = y - gs.downY;
                     float vx = 0f;
-                    if (swipeVt != null) {
-                        try { swipeVt.computeCurrentVelocity(1000); vx = swipeVt.getXVelocity(); }
+                    if (gs.swipeVt != null) {
+                        try { gs.swipeVt.computeCurrentVelocity(1000); vx = gs.swipeVt.getXVelocity(); }
                         catch (Throwable ignored) {}
                     }
-                    float dir = downX < pillCx ? 1f : -1f;
+                    float dir = gs.downX < pillCx ? 1f : -1f;
                     float inwardV = vx * dir;
-                    boolean fired = GestureMath.shouldCommitSwipe(swipeProgress, inwardV, swipeFromEdge);
-                    float p = swipeProgress;
-                    float fadeAtRelease = swipeFade;
-                    swipeProgress = 0f;
-                    swipeFade = 0f;
+                    boolean fired = GestureMath.shouldCommitSwipe(gs.swipeProgress, inwardV, gs.swipeFromEdge);
+                    float p = gs.swipeProgress;
+                    float fadeAtRelease = gs.swipeFade;
+                    gs.swipeProgress = 0f;
+                    gs.swipeFade = 0f;
                     if (fired && ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         // 把当前手指画出的宽度交给 eng.wS，松手后由单弹簧连续缓动收拢，无跳变
                         if (expanded) {
-                            // 卡片收拢到「小胶囊宽度」即无缝接管，不先缩到 0 再弹开
+                            // 卡片收拢到「小胶囊宽度」即无缝接管：先接管视觉宽度再立即完成 collapse，
+                            // 高度/圆角与宽度同时收拢，避免「宽度到位、高度还停在展开值」的顿挫
                             eng.wS.jumpTo(Math.max(dp(8), Math.min(curW, lastCollapsedW)
                                     + (curW - lastCollapsedW) * (1f - p)));
-                            collapseAnimating = true;
-                            eng.wS.setTarget(lastCollapsedW);
+                            collapse(false);
                             eng.wS.kick(-Math.min(700f, Math.max(0f, inwardV)));
                         } else {
                             eng.beginHide();
@@ -3039,8 +3287,8 @@ public class IslandView extends View implements IslandController.Host {
                     invalidate();
                     return true;
                 }
-                if (dragMove) {
-                    dragMove = false;
+                if (gs.dragMove) {
+                    gs.dragMove = false;
                     lastTapTime = 0;
                     ui.removeCallbacks(singleTapRun);
                     invalidate();
@@ -3056,15 +3304,15 @@ public class IslandView extends View implements IslandController.Host {
                     return true;
                 }
                 if (expanded) {
-                    if (pressedAny) {
+                    if (gs.pressedAny) {
                         eng.pressS.retarget(1f, dp(90));
                         eng.bumpS.retarget(1f, dp(70));
                         startLoop();
-                        if (pressedIdx >= 0 && st.hapticsEnabled()) {
+                        if (gs.pressedIdx >= 0 && st.hapticsEnabled()) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         }
                     }
-                    pressedAny = false;
+                    gs.pressedAny = false;
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (tapSecondPending) {
                             tapSecondPending = false;
@@ -3084,11 +3332,11 @@ public class IslandView extends View implements IslandController.Host {
                         }
                     }
                     tapSecondPending = false;
-                    pressedIdx = -1;
+                    gs.pressedIdx = -1;
                     invalidate();
                 } else if (ev.getActionMasked() == MotionEvent.ACTION_UP
-                        && !gestureMoved && !longPressFired && !shadeFired
-                        && !swipeActive && !dragMove) {
+                        && !gs.gestureMoved && !gs.longPressFired && !gs.shadeFired
+                        && !gs.swipeActive && !gs.dragMove) {
                     long now = android.os.SystemClock.uptimeMillis();
                     boolean isDouble = lastTapCollapsed
                             && GestureMath.isDoubleTap(now, lastTapTime, x - lastTapX, y - lastTapY, dp(30));
@@ -3107,7 +3355,7 @@ public class IslandView extends View implements IslandController.Host {
                         doClickAction();
                     }
                 }
-                if (swipeVt != null) { swipeVt.recycle(); swipeVt = null; }
+                if (gs.swipeVt != null) { gs.swipeVt.recycle(); gs.swipeVt = null; }
                 return true;
             }
         }
@@ -3160,6 +3408,7 @@ public class IslandView extends View implements IslandController.Host {
             eng.beginHide();
             hideAnimating = true;
             expanded = false;
+            ctl.viewExpanded = false;   // 同步给后台：展开期间媒体刷新不抢切状态
             ui.removeCallbacks(autoCollapseRun);
             eng.wS.setTarget(0f);
             eng.aS.setTarget(0f);
@@ -3191,6 +3440,7 @@ public class IslandView extends View implements IslandController.Host {
         IslandActions.cancelTransientRestore();
         if (ctl.state == IslandController.ST_NONE) ctl.setState(IslandController.ST_QUICK, 0);
         expanded = true;
+        ctl.viewExpanded = true;   // 同步给后台：展开期间媒体刷新不抢切状态
         retargetAll();
         // 弹跳由展开弹簧自身完成，不再额外注入初速度冲过屏宽
         scheduleAutoCollapse();
@@ -3202,7 +3452,8 @@ public class IslandView extends View implements IslandController.Host {
     private void collapse(boolean haptic) {
         eng.beginClose();
         expanded = false;
-        pressedIdx = -1;
+        ctl.viewExpanded = false;   // 同步给后台：展开期间媒体刷新不抢切状态
+        gs.pressedIdx = -1;
         seekDrag = false;
         ui.removeCallbacks(autoCollapseRun);
         int s = ctl.state;
@@ -3221,6 +3472,7 @@ public class IslandView extends View implements IslandController.Host {
         eng.beginOpen();
         IslandActions.cancelTransientRestore();
         expanded = true;
+        ctl.viewExpanded = true;   // 同步给后台：展开期间媒体刷新不抢切状态
         ctl.setState(IslandController.ST_QUICK, 0);
         retargetAll();
         scheduleAutoCollapse();
