@@ -41,8 +41,27 @@ public class IslandActions {
 
     // ---------- 状态调度 ----------
 
+    private static final Runnable clearSecondaryRun = new Runnable() {
+        @Override public void run() {
+            ctl.secondaryState = IslandController.ST_NONE;
+            ctl.notifyChanged();
+        }
+    };
+
     public static void showTransient(int state, long durationMs) {
         h.removeCallbacks(restoreRun);
+        h.removeCallbacks(clearSecondaryRun);
+        // 音乐/视频播放时，通知、计时、电量温度作为第二岛小圆球并存，不顶掉主岛
+        boolean secondary = state == IslandController.ST_NOTIF
+                || state == IslandController.ST_TIMER
+                || state == IslandController.ST_BATTERY_ALERT;
+        if (secondary && (ctl.playing || ctl.state == IslandController.ST_MUSIC)) {
+            ctl.secondaryState = state;
+            ctl.secondaryAt = System.currentTimeMillis();
+            ctl.notifyChanged();
+            if (durationMs > 0) h.postDelayed(clearSecondaryRun, durationMs);
+            return;
+        }
         ctl.setState(state, durationMs);
         if (durationMs > 0) h.postDelayed(restoreRun, durationMs);
     }
@@ -218,8 +237,15 @@ public class IslandActions {
         ctl.timerEndAt = System.currentTimeMillis() + total;
         ctl.timerPaused = false;
         ctl.timerRunning = true;
-        baseState = IslandController.ST_TIMER;
-        ctl.setState(IslandController.ST_TIMER, 0);
+        if (ctl.playing || ctl.state == IslandController.ST_MUSIC) {
+            h.removeCallbacks(clearSecondaryRun);
+            ctl.secondaryState = IslandController.ST_TIMER;
+            ctl.secondaryAt = System.currentTimeMillis();
+            ctl.notifyChanged();
+        } else {
+            baseState = IslandController.ST_TIMER;
+            ctl.setState(IslandController.ST_TIMER, 0);
+        }
         startTimerTick();
         vibrate(30);
     }
@@ -249,6 +275,7 @@ public class IslandActions {
         ctl.timerPaused = false;
         stopTimerTick();
         baseState = IslandController.ST_NONE;
+        ctl.secondaryState = IslandController.ST_NONE;
         restoreBase();
         ctl.notifyChanged();
     }

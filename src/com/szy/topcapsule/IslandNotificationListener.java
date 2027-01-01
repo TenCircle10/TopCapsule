@@ -119,6 +119,13 @@ public class IslandNotificationListener extends NotificationListenerService {
         ctl.notifAt = System.currentTimeMillis();
         try { st.recordNotifApp(p.pkg, p.appLabel); } catch (Throwable ignored) {}
         nh.removeCallbacks(drainRun);
+        if (st.notifPriorityRank(p.pkg) >= 0) {
+            // 重要应用：无胶囊时自动跳出 + 左右抖动一下
+            if (st.importantPop()) ctl.importantUntil = System.currentTimeMillis() + 6000L;
+            if (st.importantShake()) {
+                try { if (ctl.host != null) ctl.host.shakeCapsule(); } catch (Throwable ignored) {}
+            }
+        }
         IslandActions.showTransient(IslandController.ST_NOTIF, 6000);
         nh.postDelayed(drainRun, 6100L);
     }

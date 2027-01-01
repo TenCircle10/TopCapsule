@@ -488,8 +488,8 @@ public class IslandAccessibilityService extends AccessibilityService implements 
             }
         }
         if (st.tempAlertEnabled() && tempC > 0) {
-            int limit = charging ? 40 : 43;
-            if (tempC < 38) alertedTemp = false;
+            int limit = charging ? st.tempChargingC() : st.tempIdleC();
+            if (tempC < st.tempClearC()) alertedTemp = false;
             if (tempC >= limit && !alertedTemp) {
                 alertedTemp = true;
                 IslandActions.showBatteryAlert(Loc.t(this, "设备温度偏高"), tempC + "°C", true);

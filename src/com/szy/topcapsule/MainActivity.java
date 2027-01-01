@@ -783,6 +783,10 @@ public class MainActivity extends Activity {
         begin("notif", root);
         header(root, "通知过滤 · 免打扰");
         LinearLayout notifCard = card(root);
+        addRow(notifCard, "重要应用自动跳出", "名单内应用来通知时，即使空闲无胶囊也自动显示",
+                iosSwitch("important_pop", true), null);
+        addRow(notifCard, "重要应用抖动提醒", "名单内应用来通知时，胶囊左右轻抖一下",
+                iosSwitch("important_shake", true), null);
         addRow(notifCard, "通知优先级", "名单内按名次优先显示，名单外按到达时间先后",
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickNotifPriority(); }
@@ -895,8 +899,15 @@ public class MainActivity extends Activity {
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickBatteryPreset(); }
                 });
-        addRow(batCard, "高温提醒", "充电 ≥40°C / 未充电 ≥43°C，回落到 38°C 以下解除",
+        addSliderRow(batCard, "高 / 中电量分界", "battery_high_mid_pct", 40, 90, "%");
+        addSliderRow(batCard, "中 / 低电量分界", "battery_mid_low_pct", 5, 50, "%");
+        addRow(batCard, "高温提醒",
+                Loc.fmt(this, "充电 ≥%d°C / 未充电 ≥%d°C，回落 %d°C 解除",
+                        st.tempChargingC(), st.tempIdleC(), st.tempClearC()),
                 iosSwitch("temp_alert", true), null);
+        addSliderRow(batCard, "高温阈值 · 充电", "temp_charging_c", 35, 55, "°C");
+        addSliderRow(batCard, "高温阈值 · 未充电", "temp_idle_c", 35, 60, "°C");
+        addSliderRow(batCard, "高温解除温度", "temp_clear_c", 30, 45, "°C");
         note(batCard, "电量与温度来自系统电池广播，无需额外权限，也不依赖 Battery Monitor；Battery Monitor 的常驻通知只用于读取温度/电压/电流详情。勿扰时段内不弹提醒。");
 
         addRow(feat, "番茄钟胶囊", "从 Tomato 常驻通知读取倒计时（只读，不代点控制）",

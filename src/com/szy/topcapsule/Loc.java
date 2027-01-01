@@ -210,6 +210,16 @@ public final class Loc {
         p("15 / 5 / 95（宽松）", "15 / 5 / 95 (relaxed)");
         p("截屏已触发", "Screenshot triggered");
         p("截屏不可用", "Screenshot unavailable");
+        p("重要应用自动跳出", "Important apps summon capsule");
+        p("名单内应用来通知时，即使空闲无胶囊也自动显示", "Show the capsule even when idle for apps in the priority list");
+        p("重要应用抖动提醒", "Important apps shake capsule");
+        p("名单内应用来通知时，胶囊左右轻抖一下", "Gently shake the capsule horizontally for apps in the priority list");
+        p("高 / 中电量分界", "High / medium battery boundary");
+        p("中 / 低电量分界", "Medium / low battery boundary");
+        p("充电 ≥%d°C / 未充电 ≥%d°C，回落 %d°C 解除", "Charging ≥%d°C / idle ≥%d°C, clears below %d°C");
+        p("高温阈值 · 充电", "High temp · charging");
+        p("高温阈值 · 未充电", "High temp · idle");
+        p("高温解除温度", "High temp clear threshold");
         p("关闭", "Close");
         p("动效风格", "Motion style");
         p("舒缓", "Gentle");

@@ -22,12 +22,19 @@ public class IslandController {
     public static final int ST_TIMER_DONE = 8;
     public static final int ST_QUICK = 9;
     public static final int ST_BATTERY_ALERT = 10;
+    /** 第二路活动（右侧小圆球）：通知 / 计时 / 电量温度 */
+    public volatile int secondaryState = ST_NONE;
+    public volatile long secondaryAt = 0L;
+    /** 重要应用提醒强制显示胶囊的截止时间 */
+    public volatile long importantUntil = 0L;
 
     public interface Host {
         void onStateChanged();
         void onFrameSize(int w, int h);
         /** 唤起外部应用后把展开卡片收回单行小胶囊 */
         void collapseCard();
+        /** 重要应用到达时让胶囊左右轻抖一次 */
+        void shakeCapsule();
     }
 
     private static volatile IslandController sInstance;

@@ -119,6 +119,26 @@ public class SettingsStore {
                 .putFloat("crit_battery_pct", crit)
                 .putFloat("high_battery_pct", high).apply();
     }
+    /** 电量图标分档阈值：高/中、中/低（全部可自定义） */
+    public int batteryHighMidPct() {
+        return Math.max(40, Math.min(90, (int) sp.getFloat("battery_high_mid_pct", 60f)));
+    }
+    public int batteryMidLowPct() {
+        return Math.max(5, Math.min(50, (int) sp.getFloat("battery_mid_low_pct", 25f)));
+    }
+    /** 高温提醒阈值（°C）：充电 / 未充电 / 解除，均可自定义 */
+    public int tempChargingC() {
+        return Math.max(35, Math.min(55, (int) sp.getFloat("temp_charging_c", 40f)));
+    }
+    public int tempIdleC() {
+        return Math.max(35, Math.min(60, (int) sp.getFloat("temp_idle_c", 43f)));
+    }
+    public int tempClearC() {
+        return Math.max(30, Math.min(45, (int) sp.getFloat("temp_clear_c", 38f)));
+    }
+    /** 重要应用（通知优先级名单内）提醒：无胶囊时自动跳出 / 胶囊左右抖动 */
+    public boolean importantPop()   { return sp.getBoolean("important_pop", true); }
+    public boolean importantShake() { return sp.getBoolean("important_shake", true); }
     /** 开机自启（RECEIVE_BOOT_COMPLETED）：仅拉起前台保活，不自动回写无障碍开关 */
     public boolean bootAutostart() { return sp.getBoolean("boot_autostart", false); }
     public void setBootAutostart(boolean v) { sp.edit().putBoolean("boot_autostart", v).apply(); }
