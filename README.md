@@ -2,7 +2,7 @@
 
 一个运行在 Android 8.0+（API 26）的顶部胶囊悬浮窗应用：在状态栏居中挖孔区域绘制胶囊，呈现通知、媒体播放、计时器、电池/耳机/手电筒状态、快捷操作面板与空闲时钟。基于 MIT 协议的开源项目 **SmartIsland** 改造，使用独立包名 `com.szy.topcapsule`、自有应用名与原创素材，由独立密钥签名。
 
-> 当前版本：`1.4.4`（versionCode 11），targetSdk 32。
+> 当前版本：`1.4.5`（versionCode 12），targetSdk 32。
 
 ## 与原项目相比的改动
 
@@ -51,6 +51,20 @@
 | `FOREGROUND_SERVICE` | 无障碍服务连接后启动前台保活通知 |
 | `POST_NOTIFICATIONS` | Android 13+ 显示前台保活通知（设置页可授权） |
 
+## 控件微动效与触感
+
+参考 HyperOS 超级岛与 ColorOS「柔性反馈」、Apple Dynamic Island 的做法：
+- 按钮按下 0.94 倍压缩 + 回弹（ζ≈0.51），胶囊整体受力挤压/松手回弹（ζ≈0.55），设置页开关也有轻触反馈；
+- 按下触感强于松手：按下 `VIRTUAL_KEY`、松手 `KEYBOARD_TAP`、长按确认 `LONG_PRESS`、滑动到位 `VIRTUAL_KEY`，触感与画面同帧；
+- 展开与收起采用不同节奏，所有形变可随时打断并从当前画面值与速度接续。
+
+## 控件微动效与触感
+
+参考 HyperOS 超级岛与 ColorOS「柔性反馈」、Apple Dynamic Island 的做法：
+- 按钮按下 0.94 倍压缩 + 回弹（ζ≈0.51），胶囊整体受力挤压/松手回弹（ζ≈0.55），设置页开关也有轻触反馈；
+- 按下触感强于松手：按下 `VIRTUAL_KEY`、松手 `KEYBOARD_TAP`、长按确认 `LONG_PRESS`、滑动到位 `VIRTUAL_KEY`，触感与画面同帧；
+- 展开与收起采用不同节奏，所有形变可随时打断并从当前画面值与速度接续。
+
 ## 平板与横竖屏适配
 
 展开卡片与收起胶囊的基础宽度按屏幕宽度 dp 与横竖屏自适应：竖屏随屏宽增长并封顶，横屏按屏宽/屏高取更舒展的宽度；胶囊中心优先对齐挖孔中心，触控热区也随设备宽度放大。用户「胶囊宽度 / 高度 / 位置」滑块仍在此基准上叠加。
@@ -68,7 +82,7 @@
 bash build.sh --clean --check
 ```
 
-- 产物：`build/TopCapsule-1.4.4.apk`；安装包只在 GitHub Release 发布，不在仓库或同步目录中归档
+- 产物：`build/TopCapsule-1.4.5.apk`；安装包只在 GitHub Release 发布，不在仓库或同步目录中归档
 - 首次构建会在 `build/keys/topcapsule.jks` 生成独立密钥库（密码默认 `topcapsule`，可用 `KEYSTORE_PASS` 覆盖）；请妥善保管，后续升级需使用同一密钥。
 - `--check` 会打印 badging 权限清单与签名校验结果；不加 `--clean` 为增量（当前脚本增量模式仅提示）。
 - 可通过 `JDK_HOME`、`ANDROID_SDK_ROOT` 覆盖工具路径。

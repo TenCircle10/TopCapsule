@@ -181,6 +181,9 @@ public class IslandView extends View implements IslandController.Host {
     private final Runnable singleTapRun = new Runnable() {
         @Override public void run() { lastTapTime = 0; doClickAction(); }
     };
+    /** 控件按压回弹与整体挤压回弹（参考 ColorOS 柔性反馈 / HyperOS 触感协同） */
+    private final Spring pressS = new Spring(1f);
+    private final Spring bumpS = new Spring(1f);
     private final RectF seekBar = new RectF();
     private final RectF seekHit = new RectF();
 
@@ -233,6 +236,8 @@ public class IslandView extends View implements IslandController.Host {
         aS.stiffness = 280; aS.damping = 32;
         eS.stiffness = 360; eS.damping = 31;
         xS.stiffness = 340; xS.damping = 30;
+        pressS.stiffness = 380; pressS.damping = 20;   // ζ≈0.51，按钮按压有体积感与回弹
+        bumpS.stiffness = 400; bumpS.damping = 22;     // ζ≈0.55，整体挤压后回弹
         wS.stiffness = 290; wS.damping = 26;   // ζ≈0.76，展开更从容、收拢尾部轻回弹
         setLayerType(LAYER_TYPE_HARDWARE, null);
         loadFont();
@@ -289,6 +294,8 @@ public class IslandView extends View implements IslandController.Host {
         moving |= !cS.step(dt);
         moving |= !eS.step(dt);
         moving |= !xS.step(dt);
+        moving |= !pressS.step(dt);
+        moving |= !bumpS.step(dt);
         // 卷轴收拢到几乎为 0 时才切换逻辑状态，杜绝「中间一条细线」
         if (hideAnimating && wS.position <= dp(8)) {
             // 关键：隐藏时不要 retargetAll（它会把宽度目标设回 idleW，导致「缩成一条→又扩到最大→淡出」）
@@ -887,7 +894,9 @@ public class IslandView extends View implements IslandController.Host {
 
         // 不再做挤压拉伸：宽度弹簧超调时会画出超过窗口的宽度而被窗口裁掉，
         // 这正是之前“抽一下”的来源。现在形变完全由宽高弹簧本身负责。
-        float w = curW * reveal, h = curH;
+        // 受力挤压 / 松手回弹：按下时整体略压扁变宽，弹簧带回弹
+        float bs = clamp01((float) bumpS.position);
+        float w = curW * reveal * (2f - bs), h = curH * Math.max(0.85f, bs);
         float r = Math.min(curR, w / 2f);
         rect.set(pillCx - w / 2, pillTop, pillCx + w / 2, pillTop + h);
         tmp.set(rect);
@@ -1957,6 +1966,12 @@ public class IslandView extends View implements IslandController.Host {
             Btn b = btns.get(i);
             boolean pressed = i == pressedIdx;
             float rad = b.b.height() / 2f;
+            if (pressed) {
+                float sc = Math.max(0.86f, (float) pressS.position);
+                float cx0 = b.b.centerX(), cy0 = b.b.centerY();
+                b.b.set(cx0 - b.b.width() * sc / 2f, cy0 - b.b.height() * sc / 2f,
+                        cx0 + b.b.width() * sc / 2f, cy0 + b.b.height() * sc / 2f);
+            }
             // 快捷面板第一排按钮使用强调色着色（全局主色或分应用强调色都会生效）
             boolean quickTint = expanded && ctl.state == IslandController.ST_QUICK && b.style == 0;
 
@@ -2384,7 +2399,18 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (expanded) {
                     pressedIdx = hitBtn(x, y);
-                    invalidate();
+                    if (pressedIdx >= 0) {
+                        int hit = pressedIdx;
+                        pressS.jumpTo(0.94f);
+                        pressS.setTarget(0.94f);
+                        bumpS.jumpTo(0.92f);
+                        startLoop();
+                        if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                        // 轻触时给下方控件一个可见的按压反馈
+                        invalidate();
+                    }
+                } else if (st.hapticsEnabled() && !swipeHidden) {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 }
                 ui.removeCallbacks(autoCollapseRun);
                 ui.postDelayed(longPressRun, 460);
@@ -2589,6 +2615,12 @@ public class IslandView extends View implements IslandController.Host {
                     return true;
                 }
                 if (expanded) {
+                    if (pressedIdx >= 0) {
+                        pressS.retarget(1f, dp(90));
+                        bumpS.retarget(1f, dp(70));
+                        startLoop();
+                        if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    }
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (tapSecondPending) {
                             tapSecondPending = false;
@@ -2627,6 +2659,9 @@ public class IslandView extends View implements IslandController.Host {
                         lastTapY = y;
                         lastTapCollapsed = true;
                         ui.removeCallbacks(singleTapRun);
+                        bumpS.jumpTo(0.90f);
+                        bumpS.retarget(1f, dp(110));
+                        startLoop();
                         // 单击立即响应，不再为等待双击而延迟 300ms
                         doClickAction();
                     }

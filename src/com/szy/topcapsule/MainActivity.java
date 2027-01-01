@@ -299,6 +299,7 @@ public class MainActivity extends Activity {
         sw.setChecked(st.getBoolean(key, def));
         sw.setOnChange(new IslandSwitch.OnChange() {
             @Override public void onChanged(boolean v) {
+                sw.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP);
                 st.put(key, v);
                 if (preview != null) preview.refresh();
                 IslandController.get().notifyChanged();
