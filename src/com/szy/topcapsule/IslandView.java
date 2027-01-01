@@ -1866,7 +1866,8 @@ public class IslandView extends View implements IslandController.Host {
                     colText, true, Paint.Align.LEFT, a, lw);
             text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, lx, top + dp(82), 10.5f,
                     colSub, false, Paint.Align.LEFT, a, lw);
-            drawLyrics(c, lx, top + dp(96), lw, dp(54), a);
+            // 当前歌词独占封面下方整行，不与歌名/歌手挤在同一块
+            drawLyrics(c, left + pad, top + dp(132), w - 2 * pad, dp(46), a);
         } else {
             drawLyrics(c, lx, top + dp(42), lw, dp(102), a);
             float ty = top + dp(158);
@@ -2022,10 +2023,7 @@ public class IslandView extends View implements IslandController.Host {
     private void drawLyrics(Canvas c, float x, float yTop, float width, float height, float a) {
         String[] ls = Lyrics.lines;
         float centerY = yTop + height / 2f;
-        if (ls == null || ls.length == 0) {
-            drawLyricPlaceholder(c, x, centerY, width, a);
-            return;
-        }
+        if (ls == null || ls.length == 0) return;   // 无歌词时不显示「暂无歌词」占位字样
         long pos = ctl.estPosition();
         int idx = Lyrics.indexAtExact(pos);
         if (idx < 0) idx = 0;
@@ -2700,7 +2698,7 @@ public class IslandView extends View implements IslandController.Host {
             float zw = Math.max(dp(96) * hs, dp(88));
             center = Math.max(zw / 2f, Math.min(base - zw / 2f, centerXFor(zw)));
         }
-        return startX < center ? mdx > 0 : mdx < 0;
+        return GestureMath.isInward(startX, center, mdx);
     }
 
     /**
@@ -2765,8 +2763,8 @@ public class IslandView extends View implements IslandController.Host {
                 pressedIdx = -1;
                 long now = android.os.SystemClock.uptimeMillis();
                 // 单击已经立即执行，这里只识别紧接着的第二击（双击动作）
-                tapSecondPending = lastTapCollapsed && lastTapTime > 0 && now - lastTapTime < 340
-                        && Math.abs(x - lastTapX) < dp(30) && Math.abs(y - lastTapY) < dp(30);
+                tapSecondPending = lastTapCollapsed
+                        && GestureMath.isDoubleTap(now, lastTapTime, x - lastTapX, y - lastTapY, dp(30));
                 if (tapSecondPending) {
                     ui.removeCallbacks(longPressRun);
                     ui.removeCallbacks(singleTapRun);
@@ -2816,16 +2814,12 @@ public class IslandView extends View implements IslandController.Host {
                     return true;
                 }
                 float mdx = x - downX, mdy = y - downY;
-                if (Math.abs(mdx) > dp(12) || Math.abs(mdy) > dp(12)) {
+                if (GestureMath.movedBeyondTap(mdx, mdy, dp(12))) {
                     gestureMoved = true;
                     ui.removeCallbacks(longPressRun);
                     if (!dragArmed) ui.removeCallbacks(armDragRun);  // 必须静止按住 1.1s 才武装拖动
                 }
-                if (gestureAxis == 0 && (Math.abs(mdx) > dp(14) || Math.abs(mdy) > dp(14))) {
-                    if (mdy < -dp(14) && Math.abs(mdy) >= Math.abs(mdx) * 0.7f
-                            && st.gestureSwipeUp() != 4) gestureAxis = 2;
-                    else if (Math.abs(mdx) > Math.abs(mdy) * 1.15f) gestureAxis = 1;
-                }
+                gestureAxis = GestureMath.lockAxis(mdx, mdy, gestureAxis, st.gestureSwipeUp() != 4);
                 // 隐藏状态：在热区任意位置横划一道即可唤出小胶囊（不直接展开）
                 if (swipeHidden) {
                     if (!swipeConsumed && Math.abs(mdx) > dp(16)
@@ -2862,7 +2856,7 @@ public class IslandView extends View implements IslandController.Host {
                     if (pressedIdx >= 0 && Math.abs(mdx) > dp(10)) { pressedIdx = -1; invalidate(); }
                     // 从卡片左右边缘向中间滑：卷轴式对称收起，松手到位才 collapse
                     if (!swipeActive && !swipeConsumed && gestureAxis == 1
-                            && Math.abs(mdx) > dp(14) && Math.abs(mdy) < Math.abs(mdx) / 2f
+                            && Math.abs(mdx) > dp(14) && GestureMath.horizontalDominant(mdx, mdy)
                             && Math.abs(downX - pillCx) > curW * 0.22f && isInward(downX, mdx)) {
                         swipeActive = true;
                         swipeInward = true;
@@ -2896,7 +2890,7 @@ public class IslandView extends View implements IslandController.Host {
                 if (!longPressFired) {
                     // 仅「从任意一端向中间」的横滑收起隐藏；向外滑不直接展开（展开靠单击）
                     if (!swipeActive && !dragMove && gestureAxis == 1
-                            && Math.abs(mdx) > dp(16) && Math.abs(mdy) < Math.abs(mdx) / 2f
+                            && Math.abs(mdx) > dp(16) && GestureMath.horizontalDominant(mdx, mdy)
                             && Math.abs(downX - pillCx) > curW * 0.16f && isInward(downX, mdx)) {
                         swipeActive = true;
                         swipeInward = true;
@@ -2988,8 +2982,7 @@ public class IslandView extends View implements IslandController.Host {
                     }
                     float dir = downX < pillCx ? 1f : -1f;
                     float inwardV = vx * dir;
-                    boolean fastFling = inwardV > 420f;
-                    boolean fired = swipeProgress > (swipeFromEdge ? 0.22f : 0.36f) || fastFling;
+                    boolean fired = GestureMath.shouldCommitSwipe(swipeProgress, inwardV, swipeFromEdge);
                     float p = swipeProgress;
                     float fadeAtRelease = swipeFade;
                     swipeProgress = 0f;
@@ -3083,8 +3076,8 @@ public class IslandView extends View implements IslandController.Host {
                         && !gestureMoved && !longPressFired && !shadeFired
                         && !swipeActive && !dragMove) {
                     long now = android.os.SystemClock.uptimeMillis();
-                    boolean isDouble = lastTapCollapsed && lastTapTime > 0 && now - lastTapTime < 340
-                            && Math.abs(x - lastTapX) < dp(30) && Math.abs(y - lastTapY) < dp(30);
+                    boolean isDouble = lastTapCollapsed
+                            && GestureMath.isDoubleTap(now, lastTapTime, x - lastTapX, y - lastTapY, dp(30));
                     if (isDouble) {
                         lastTapTime = 0;
                         lastTapCollapsed = false;

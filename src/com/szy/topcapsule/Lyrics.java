@@ -306,13 +306,19 @@ public class Lyrics {
         return lrc;
     }
 
+    /** 多人合唱 / 多艺术家时只取第一位用于检索，避免整串把搜索结果带空 */
+    private static String firstArtist(String artist) {
+        if (artist == null) return "";
+        String a = artist.split("[/&,、|｜]", 2)[0].trim();
+        return a.isEmpty() ? artist.trim() : a;
+    }
+
     /** lrclib：宽搜纯歌名 → 本地打分挑最像的一条 */
     private static String fromLrclib(String title, String artist, long durationMs) {
         String q = queryTitle(title);
-        JSONArray arr = lrclibSearch(q);
-        if ((arr == null || arr.length() == 0) && artist != null && !artist.isEmpty()) {
-            arr = lrclibSearch(q + " " + artist);
-        }
+        String fa = firstArtist(artist);
+        JSONArray arr = lrclibSearch(q + (fa.isEmpty() ? "" : " " + fa));
+        if (arr == null || arr.length() == 0) arr = lrclibSearch(q);
         if (arr == null) return null;
 
         String best = null;
@@ -343,9 +349,16 @@ public class Lyrics {
     /** 网易云：中文歌覆盖最好；搜索接口对部分无版权歌仍能给出 id */
     private static String fromNetease(String title, String artist, long durationMs)
             throws Exception {
-        String q = queryTitle(title) + (artist == null || artist.isEmpty() ? "" : " " + artist);
+        String t = queryTitle(title);
+        String fa = firstArtist(artist);
+        String q = t + (fa.isEmpty() ? "" : " " + fa);
         String body = http("https://music.163.com/api/search/get?s=" + enc(q)
                 + "&type=1&limit=10", "https://music.163.com/");
+        // 第一次没结果时退化为只搜主歌名，再用完整 artist 打分筛选
+        if (body == null || body.isEmpty()) {
+            body = http("https://music.163.com/api/search/get?s=" + enc(t)
+                    + "&type=1&limit=20", "https://music.163.com/");
+        }
         if (body == null || body.isEmpty()) return null;
         JSONObject root = new JSONObject(body);
         JSONObject r = root.optJSONObject("result");
@@ -373,7 +386,8 @@ public class Lyrics {
             if (sc > bestScore) { bestScore = sc; bestId = o.optLong("id", 0); }
         }
         Log.i(TAG, "netease n=" + songs.length() + " best=" + bestScore + " id=" + bestId);
-        if (bestId == 0 || bestScore < 58) return null;
+        // 标题完全相同即视为命中（多人合唱的 artist 字段常与搜索结果顺序不同）
+        if (bestId == 0 || bestScore < 40) return null;
 
         String lb = http("https://music.163.com/api/song/lyric?id=" + bestId
                 + "&lv=-1&kv=-1&tv=-1", "https://music.163.com/");

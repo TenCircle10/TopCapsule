@@ -2,7 +2,7 @@
 
 一个运行在 Android 8.0+（API 26）的顶部胶囊悬浮窗应用：在状态栏居中挖孔区域绘制胶囊，呈现通知、媒体播放、计时器、电池/耳机/手电筒状态、快捷操作面板与空闲时钟。基于 MIT 协议的开源项目 **SmartIsland** 改造，使用独立包名 `com.szy.topcapsule`、自有应用名与原创素材，由独立密钥签名。
 
-> 当前版本：`1.5.8`（versionCode 25），targetSdk 32。
+> 当前版本：`1.5.9`（versionCode 26），targetSdk 32。
 
 ## 与原项目相比的改动
 
@@ -112,6 +112,8 @@
 
 - `MotionSpec`：动效参数规格（展开/收起/隐藏/回弹四套弹簧曲线与跟手增益），纯配置无状态
 - `MotionEngine`：独占所有弹簧状态与积分循环，提供场景切换与跟手增益
+- `GestureMath`：纯手势判定口径（主轴锁定、单击/双击阈值、向内方向、收拢提交阈值），不持有状态
+- `GestureMath`：纯手势判定口径（主轴锁定、单击/双击阈值、向内方向、收拢提交阈值），不持有状态
 - `Spring`：纯阻尼弹簧积分器
 - 后续将逐步把手势识别、布局计算从 `IslandView` 拆出，使动效、手势、布局、绘制各自独立定位
 
@@ -135,7 +137,7 @@
 bash build.sh --clean --check
 ```
 
-- 产物：`build/TopCapsule-1.5.8.apk`；安装包只在 GitHub Release 发布，不在仓库或同步目录中归档
+- 产物：`build/TopCapsule-1.5.9.apk`；安装包只在 GitHub Release 发布，不在仓库或同步目录中归档
 - 首次构建会在 `build/keys/topcapsule.jks` 生成独立密钥库（密码默认 `topcapsule`，可用 `KEYSTORE_PASS` 覆盖）；请妥善保管，后续升级需使用同一密钥。
 - `--check` 会打印 badging 权限清单与签名校验结果；不加 `--clean` 为增量（当前脚本增量模式仅提示）。
 - 可通过 `JDK_HOME`、`ANDROID_SDK_ROOT` 覆盖工具路径。
