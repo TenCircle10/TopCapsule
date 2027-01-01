@@ -120,7 +120,7 @@ public class Lyrics {
                 background(k, title, artist, album, durationMs);
             }
         };
-        h.postDelayed(pending, 350);
+        h.postDelayed(pending, 150);
     }
 
     /** 同步取缓存：内存 → 磁盘，命中即解析 */
@@ -255,22 +255,34 @@ public class Lyrics {
 
     // ================= 网络 =================
 
+    /** 双源并发 + 短超时：谁先拿到合格歌词就先上屏，避免串行等待 3~10 秒 */
     private static String fetch(String k, String title, String artist, String album, long durationMs) {
-        String lrc = null;
-        try {
-            lrc = fromLrclib(title, artist, durationMs);
-            if (lrc != null) Log.i(TAG, "hit lrclib: " + title);
-        } catch (Throwable t) {
-            Log.w(TAG, "lrclib " + t.getClass().getSimpleName());
-        }
-        if (lrc == null) {
-            try {
-                lrc = fromNetease(title, artist, durationMs);
-                if (lrc != null) Log.i(TAG, "hit netease: " + title);
-            } catch (Throwable t) {
-                Log.w(TAG, "netease " + t.getClass().getSimpleName());
+        final String[] res = new String[2];
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(2);
+        Thread t1 = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    res[0] = fromLrclib(title, artist, durationMs);
+                    if (res[0] != null) Log.i(TAG, "hit lrclib: " + title);
+                } catch (Throwable t) {
+                    Log.w(TAG, "lrclib " + t.getClass().getSimpleName());
+                } finally { latch.countDown(); }
             }
-        }
+        }, "lyrics-lrclib");
+        Thread t2 = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    res[1] = fromNetease(title, artist, durationMs);
+                    if (res[1] != null) Log.i(TAG, "hit netease: " + title);
+                } catch (Throwable t) {
+                    Log.w(TAG, "netease " + t.getClass().getSimpleName());
+                } finally { latch.countDown(); }
+            }
+        }, "lyrics-netease");
+        t1.setDaemon(true); t2.setDaemon(true);
+        t1.start(); t2.start();
+        try { latch.await(3600L, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
+        String lrc = res[0] != null ? res[0] : res[1];
         if (lrc != null) writeCache(k, lrc);
         return lrc;
     }
@@ -445,8 +457,8 @@ public class Lyrics {
 
     private static String http(String url, String referer) throws Exception {
         HttpURLConnection cn = (HttpURLConnection) new URL(url).openConnection();
-        cn.setConnectTimeout(4500);
-        cn.setReadTimeout(6000);
+        cn.setConnectTimeout(1800);
+        cn.setReadTimeout(2500);
         cn.setRequestProperty("User-Agent",
                 "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile");
         cn.setRequestProperty("Accept", "application/json, text/plain, */*");

@@ -90,17 +90,30 @@ public class MainActivity extends Activity {
     private TextView batteryChip;
     private SettingsStore st;
     private String pendingExportJson;
-    /** 顶部常驻分类跳转栏：避免设置页过长、找不到底部选项 */
     private ScrollView scrollView;
-    private final List<TextView> tabChips = new ArrayList<>();
-    private final List<View> tabTargets = new ArrayList<>();
-    private long tabJumpUntil = 0L;
-    /** 设置项触发 recreate 时保存滚动位置，避免页面弹回顶部 */
+    /** 当前子页面（main 为主页，其余为分类设置页） */
+    private static String page = "main";
+    private static String savedPage = "main";
     private static int savedScrollY = 0;
+    private final LinkedHashMap<String, Integer> sectionStarts = new LinkedHashMap<>();
+    private TextView permSummary;
 
     @Override public void recreate() {
         if (scrollView != null) savedScrollY = scrollView.getScrollY();
+        savedPage = page;
         super.recreate();
+    }
+
+    @Override public void onBackPressed() {
+        if (!"main".equals(page)) navigate("main");
+        else super.onBackPressed();
+    }
+
+    private void navigate(String key) {
+        page = key;
+        savedScrollY = 0;
+        savedPage = key;
+        recreate();
     }
 
     @Override
@@ -312,33 +325,16 @@ public class MainActivity extends Activity {
     // ================= 页面 =================
 
     private void build() {
-        tabChips.clear();
-        tabTargets.clear();
-        LinearLayout outer = new LinearLayout(this);
-        outer.setOrientation(LinearLayout.VERTICAL);
-        outer.setBackgroundColor(CANVAS);
+        sectionStarts.clear();
         ScrollView sv = new ScrollView(this);
         scrollView = sv;
         sv.setBackgroundColor(CANVAS);
         sv.setFillViewport(true);
-        outer.addView(sv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(0, dp(26), 0, dp(36));
         sv.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        sv.setOnScrollChangeListener(new View.OnScrollChangeListener() {
-            @Override public void onScrollChange(View v, int sx, int sy, int ox, int oy) {
-                if (System.currentTimeMillis() < tabJumpUntil) return;
-                int active = 0;
-                for (int i = 1; i < tabTargets.size(); i++) {
-                    View t = tabTargets.get(i);
-                    if (t != null && t.getTop() <= sy + dp(80)) active = i;
-                }
-                styleTabs(active);
-            }
-        });
 
         TextView title = text("顶栏胶囊", 32f, LABEL, true);
         title.setPadding(dp(20), dp(12), dp(20), dp(2));
@@ -433,7 +429,8 @@ public class MainActivity extends Activity {
         }
 
         // ---------- 权限 ----------
-        jump("权限", header(root, "权限"));
+        begin("perm", root);
+        header(root, "权限");
         LinearLayout perm = card(root);
         a11yChip = stateChip(IslandAccessibilityService.isConnected());
         addRow(perm, "无障碍服务", "绘制胶囊、识别前台应用（不读取屏幕内容）",
@@ -493,7 +490,8 @@ public class MainActivity extends Activity {
                     } catch (Throwable t) { toast("无法打开该设置页"); }
                 }});
 
-        jump("外观", header(root, "外观"));
+        begin("look", root);
+        header(root, "外观");
         LinearLayout look = card(root);
         preview = new IslandPreview(this);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
@@ -602,7 +600,7 @@ public class MainActivity extends Activity {
         note(look, "胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出（卷轴式对称展开，重心固定）。液态玻璃两项仅对该主题生效。");
 
         // ---------- 分应用外观 ----------
-        jump("分应用", header(root, "分应用外观"));
+        header(root, "分应用外观");
         LinearLayout lookApp = card(root);
         addRow(lookApp, "分应用外观",
                 st.appLookCount() > 0 ? Loc.fmt(this, "已为 %d 个应用设置独立外观", st.appLookCount())
@@ -619,7 +617,8 @@ public class MainActivity extends Activity {
                 });
 
         // ---------- 手势与唤出 ----------
-        jump("手势", header(root, "手势与唤出"));
+        begin("gesture", root);
+        header(root, "手势与唤出");
         LinearLayout gesture = card(root);
         final String[] clickOpts = {"默认（展开当前卡片/快捷面板）", "总是打开快捷面板", "锁屏", "无动作"};
         final String[] doubleOpts = {"锁屏", "快捷面板", "无动作"};
@@ -650,7 +649,8 @@ public class MainActivity extends Activity {
         note(gesture, "横向滑动（对标小米卷轴动效）：从胶囊左右两侧向中间滑＝对称收起隐藏，从中间向左右两侧滑＝对称唤出 / 展开，重心始终固定、不随手指平移；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
 
         // ---------- 应用显示范围 ----------
-        jump("过滤", header(root, "显示范围 · 应用过滤"));
+        begin("filter", root);
+        header(root, "显示范围 · 应用过滤");
         LinearLayout appCard = card(root);
         final String[] filterNames = {"关闭（所有应用都显示）", "仅白名单应用显示", "黑名单应用不显示"};
         final int fmode = st.appFilterMode();
@@ -709,7 +709,8 @@ public class MainActivity extends Activity {
         }
 
         // ---------- 通知过滤 · 免打扰 ----------
-        jump("通知", header(root, "通知过滤 · 免打扰"));
+        begin("notif", root);
+        header(root, "通知过滤 · 免打扰");
         LinearLayout notifCard = card(root);
         addRow(notifCard, "通知优先级", "名单内按名次优先显示，名单外按到达时间先后",
                 chevron(), new View.OnClickListener() {
@@ -746,7 +747,8 @@ public class MainActivity extends Activity {
         note(notifCard, "通用降噪：常驻/前台服务/进度类通知不弹胶囊（Syncthing-Fork、Battery Monitor、F-Droid、番茄钟等）。默认已屏蔽 Syncthing-Fork、Kazumi、F-Droid、KomiStore、Tomato、Legado MD3、XNotes 的通知，可在上方单独恢复。");
 
         // ---------- 音乐 ----------
-        jump("音乐", header(root, "音乐"));
+        begin("music", root);
+        header(root, "音乐");
         LinearLayout musicCard = card(root);
         LinearLayout mediaRow = addRow(musicCard, "当前播放", "点击可刷新媒体会话", null,
                 new View.OnClickListener() { @Override public void onClick(View v) {
@@ -777,7 +779,8 @@ public class MainActivity extends Activity {
                 } });
 
         // ---------- 功能 ----------
-        jump("更多", header(root, "功能"));
+        begin("feature", root);
+        header(root, "功能");
         LinearLayout feat = card(root);
         addRow(feat, "充电动画", "插电自动弹开，没音乐时常驻显示电量", iosSwitch("charging", true), null);
         addRow(feat, "Battery Monitor 数据",
@@ -821,6 +824,7 @@ public class MainActivity extends Activity {
                     IslandActions.setTorch(!IslandController.get().torchOn);
                 } });
 
+        begin("backup", root);
         header(root, "备份与恢复");
         LinearLayout backupCard = card(root);
         addRow(backupCard, "备份设置", "把当前全部设置导出为 JSON 文件（通过系统文件选择器保存）",
@@ -877,10 +881,9 @@ public class MainActivity extends Activity {
         foot.setLineSpacing(dp(3), 1f);
         root.addView(foot);
 
-        jump("概览", null);
-        outer.addView(buildTabBar(), 0);
-        setContentView(outer);
-        final int restoreY = savedScrollY;
+        finishBuild(root);
+        setContentView(sv);
+        final int restoreY = savedPage.equals(page) ? savedScrollY : 0;
         savedScrollY = 0;
         if (restoreY > 0) {
             sv.post(new Runnable() {
@@ -892,54 +895,84 @@ public class MainActivity extends Activity {
         updateStatus();
     }
 
-    private void jump(String label, View target) {
-        tabChips.add(text(label, 12.5f, LABEL, false));
-        tabTargets.add(target);
+    private void begin(String key, LinearLayout root) {
+        sectionStarts.put(key, root.getChildCount());
     }
 
-    /** 顶部横向分类栏：点一下直达对应分组，滚动时高亮当前分类 */
-    private View buildTabBar() {
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setBackgroundColor(CANVAS);
-        hs.setHorizontalScrollBarEnabled(false);
+    /** 主页面只留分类入口，具体设置项进入对应子页面 */
+    private void finishBuild(LinearLayout root) {
+        List<String> keys = new ArrayList<>(sectionStarts.keySet());
+        if (keys.isEmpty()) return;
+        if ("main".equals(page)) {
+            int from = sectionStarts.get("perm");
+            while (root.getChildCount() > from) root.removeViewAt(root.getChildCount() - 1);
+            buildMainMenu(root);
+            return;
+        }
+        Integer start = sectionStarts.get(page);
+        if (start == null) { page = "main"; finishBuild(root); return; }
+        int idx = keys.indexOf(page);
+        int end = idx + 1 < keys.size() ? sectionStarts.get(keys.get(idx + 1)) : root.getChildCount();
+        while (root.getChildCount() > end) root.removeViewAt(root.getChildCount() - 1);
+        while (root.getChildCount() > 0 && root.getChildCount() > (end - start)) root.removeViewAt(0);
+        root.addView(backBar(), 0);
+    }
+
+    private View backBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
-        for (int i = 0; i < tabChips.size(); i++) {
-            final int idx = i;
-            TextView chip = tabChips.get(i);
-            chip.setPadding(dp(14), dp(7), dp(14), dp(7));
-            chip.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.setMargins(dp(4), 0, dp(4), 0);
-            chip.setLayoutParams(lp);
-            chip.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    View target = tabTargets.get(idx);
-                    int y = target == null || scrollView == null ? 0
-                            : Math.max(0, target.getTop() - dp(6));
-                    if (scrollView != null) scrollView.smoothScrollTo(0, y);
-                    tabJumpUntil = System.currentTimeMillis() + 480L;
-                    styleTabs(idx);
-                }
-            });
-            bar.addView(chip);
-        }
-        hs.addView(bar, new HorizontalScrollView.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        styleTabs(0);
-        return hs;
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(14), dp(8), dp(14), dp(8));
+        TextView back = text("‹ 返回", 15f, BLUE, true);
+        back.setPadding(dp(4), dp(6), dp(12), dp(6));
+        bar.addView(back);
+        TextView t = text(pageTitle(page), 17f, LABEL, true);
+        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(t);
+        bar.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { navigate("main"); }
+        });
+        return bar;
     }
 
-    private void styleTabs(int active) {
-        for (int i = 0; i < tabChips.size(); i++) {
-            TextView chip = tabChips.get(i);
-            boolean on = i == active;
-            chip.setBackground(round(on ? BLUE : CARD, 11));
-            chip.setTextColor(on ? Color.WHITE : LABEL);
-            chip.setTypeface(Typeface.DEFAULT, on ? Typeface.BOLD : Typeface.NORMAL);
-        }
+    private String pageTitle(String key) {
+        if ("perm".equals(key)) return "权限与后台";
+        if ("look".equals(key)) return "外观与语言";
+        if ("gesture".equals(key)) return "手势与唤出";
+        if ("filter".equals(key)) return "显示范围";
+        if ("notif".equals(key)) return "通知与免打扰";
+        if ("music".equals(key)) return "音乐与歌词";
+        if ("feature".equals(key)) return "功能与演示";
+        if ("backup".equals(key)) return "备份与诊断";
+        return "顶栏胶囊";
+    }
+
+    private void buildMainMenu(LinearLayout root) {
+        header(root, "设置分类");
+        LinearLayout menu = card(root);
+        permSummary = text("", 11.5f, SECONDARY, false);
+        addRow(menu, pageTitle("perm"), "无障碍、通知使用权、保活与电池优化", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("perm"); } });
+        ((LinearLayout) ((LinearLayout) menu.getChildAt(menu.getChildCount() - 1)).getChildAt(0))
+                .addView(permSummary);
+        addRow(menu, pageTitle("look"), "主题、背景、高度、分应用外观与语言", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("look"); } });
+        addRow(menu, pageTitle("gesture"), "单击、双击、长按与横向滑动", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("gesture"); } });
+        addRow(menu, pageTitle("filter"), "白名单 / 黑名单不显示应用", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("filter"); } });
+        addRow(menu, pageTitle("notif"), "通知优先级、屏蔽与免打扰时段", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("notif"); } });
+        addRow(menu, pageTitle("music"), "媒体会话、逐字歌词与演示", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("music"); } });
+        addRow(menu, pageTitle("feature"), "充电动画、Battery Monitor 与计时器", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("feature"); } });
+        addRow(menu, pageTitle("backup"), "设置备份恢复、诊断日志与开源许可", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("backup"); } });
+        TextView foot = text(Loc.t(this, "基于 MIT 协议的开源项目改造 · 独立签名与自有素材"),
+                11f, 0xFFA0A0A4, false);
+        foot.setPadding(dp(20), dp(22), dp(20), 0);
+        root.addView(foot);
     }
 
     /** 诊断日志：直接展示报告，并可复制或调起系统分享（文本形式，不读写存储） */
@@ -1594,15 +1627,20 @@ public class MainActivity extends Activity {
     }
 
     private void updateStatus() {
-        if (statusLine == null) return;
         boolean a11y = IslandAccessibilityService.isConnected();
         boolean nls = IslandNotificationListener.isConnected();
-        statusLine.setText(Loc.t(this, a11y
-                ? (nls ? "运行中 · 音乐与通知已接入" : "运行中 · 还需开启通知使用权")
-                : "未运行 · 请开启无障碍服务"));
-
-        setChip(a11yChip, a11y, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
-        setChip(nlsChip, nls, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
+        if (statusLine != null) {
+            statusLine.setText(Loc.t(this, a11y
+                    ? (nls ? "运行中 · 音乐与通知已接入" : "运行中 · 还需开启通知使用权")
+                    : "未运行 · 请开启无障碍服务"));
+        }
+        if (permSummary != null) {
+            permSummary.setText(Loc.t(this, a11y
+                    ? (nls ? "运行中 · 音乐与通知已接入" : "运行中 · 还需开启通知使用权")
+                    : "未运行 · 请开启无障碍服务"));
+        }
+        if (a11yChip != null) setChip(a11yChip, a11y, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
+        if (nlsChip != null) setChip(nlsChip, nls, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
         if (writeChip != null) {
             boolean canWrite = false;
             try { canWrite = Settings.System.canWrite(this); } catch (Throwable ignored) {}
