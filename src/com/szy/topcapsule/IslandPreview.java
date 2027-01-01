@@ -117,6 +117,10 @@ public class IslandPreview extends View {
             p.setShader(new LinearGradient(0, top, 0, top + ph,
                     coverPill ? 0x992A3442 : 0xD92A3442,
                     coverPill ? 0xCC141A24 : 0xB8141A24, Shader.TileMode.CLAMP));
+        } else if (theme == SettingsStore.THEME_LIQUID) {
+            p.setShader(new LinearGradient(0, top, 0, top + ph,
+                    coverPill ? 0x8C384A61 : 0xCC384A61,
+                    coverPill ? 0xB3141C28 : 0x99141C28, Shader.TileMode.CLAMP));
         } else if (theme == SettingsStore.THEME_ART) {
             int accent = IslandController.get().accentColor;
             int c1 = mix(accent, 0xFF1C1C22, 0.5f), c2 = mix(accent, 0xFF060608, 0.85f);
@@ -135,6 +139,23 @@ public class IslandPreview extends View {
             p.setStyle(Paint.Style.STROKE);
             p.setStrokeWidth(Math.max(1f, dp(0.7f)));
             p.setColor(0x1F000000);
+            c.drawRoundRect(pr, ph / 2, ph / 2, p);
+            p.setStyle(Paint.Style.FILL);
+        } else if (theme == SettingsStore.THEME_GLASS || theme == SettingsStore.THEME_LIQUID) {
+            // 磨砂 / 液态玻璃：顶部高光 + 亮边，与悬浮窗保持同一套质感
+            int sv2 = c.save();
+            Path gp = new Path();
+            gp.addRoundRect(pr, ph / 2, ph / 2, Path.Direction.CW);
+            c.clipPath(gp);
+            p.setShader(new LinearGradient(0, pr.top, 0, pr.top + ph * 0.62f,
+                    new int[]{theme == SettingsStore.THEME_LIQUID ? 0x59FFFFFF : 0x40FFFFFF, 0x00FFFFFF},
+                    null, Shader.TileMode.CLAMP));
+            c.drawRect(pr, p);
+            p.setShader(null);
+            c.restoreToCount(sv2);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1f, dp(0.9f)));
+            p.setColor(theme == SettingsStore.THEME_LIQUID ? 0x99FFFFFF : 0x59FFFFFF);
             c.drawRoundRect(pr, ph / 2, ph / 2, p);
             p.setStyle(Paint.Style.FILL);
         }
@@ -181,6 +202,7 @@ public class IslandPreview extends View {
         // 角标
         String label = theme == SettingsStore.THEME_LIGHT ? "浅色"
                 : theme == SettingsStore.THEME_GLASS ? "毛玻璃"
+                : theme == SettingsStore.THEME_LIQUID ? "液态玻璃"
                 : theme == SettingsStore.THEME_ART ? "跟随封面" : "深色";
         p.setColor(0x66000000);
         r.set(dp(12), h - dp(24), dp(12) + dp(54), h - dp(10));

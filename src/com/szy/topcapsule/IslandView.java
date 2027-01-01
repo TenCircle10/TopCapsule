@@ -8,6 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.RadialGradient;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -17,6 +18,7 @@ import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.LruCache;
+import android.util.Log;
 import android.view.Choreographer;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -31,10 +33,12 @@ import java.util.List;
  * 设计要点
  *  - 所有文本走 fontMetrics 居中基线，不再用 "+4dp" 之类的手工偏移，杜绝字偏移；
  *  - 收起态内容按“图标+文字”整组水平居中，而不是从药丸左边缘起排；
- *  - 四种外观：深色 / 浅色 / 毛玻璃 / 跟随封面，药丸不再是“永远黑色”；
+ *  - 五种外观：深色 / 浅色 / 毛玻璃 / 跟随封面 / 液态玻璃；
  *  - 音乐卡片含封面、标题、歌手、可拖动进度条、标准三键控制。
  */
 public class IslandView extends View implements IslandController.Host {
+
+    private static final String TAG = "TopCapsuleView";
 
     public interface WindowHost {
         float getCutoutCenterX();
@@ -254,6 +258,9 @@ public class IslandView extends View implements IslandController.Host {
         syncTouchArea();
         invalidate();
 
+        // 液态玻璃：只要屏幕上有可见像素就持续驱动高光流动；息屏/隐藏后随透明度归零自动停
+        if (st.theme() == SettingsStore.THEME_LIQUID && clamp01((float) aS.position) > 0.02f
+                && whost.isScreenOn()) moving = true;
         boolean live = (s == IslandController.ST_MUSIC && ctl.playing) || seekDrag;
         if (!moving && !live) {
             stopLoop();
@@ -490,6 +497,14 @@ public class IslandView extends View implements IslandController.Host {
                 colBtnPressed = 0x44FFFFFF;
                 colHair = 0x2EFFFFFF;
                 break;
+            case SettingsStore.THEME_LIQUID:
+                colText = 0xFFFFFFFF;
+                colSub = 0xE6FFFFFF;
+                colTrack = 0x40FFFFFF;
+                colBtn = 0x38FFFFFF;
+                colBtnPressed = 0x4DFFFFFF;
+                colHair = 0x33FFFFFF;
+                break;
             case SettingsStore.THEME_ART:
                 colText = 0xFFFFFFFF;
                 colSub = 0xCCFFFFFF;
@@ -607,6 +622,11 @@ public class IslandView extends View implements IslandController.Host {
                 bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
                         new int[]{0xD92A3442, 0xB8141A24}, null, Shader.TileMode.CLAMP));
                 break;
+            case SettingsStore.THEME_LIQUID:
+                // 液态玻璃：通透的冰蓝灰渐变，配合流动高光与折射边缘
+                bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
+                        new int[]{0xCC384A61, 0x99141C28}, null, Shader.TileMode.CLAMP));
+                break;
             case SettingsStore.THEME_ART:
                 bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
                         new int[]{mix(accent, 0xFF1C1C22, 0.52f), mix(accent, 0xFF060608, 0.86f)},
@@ -675,7 +695,21 @@ public class IslandView extends View implements IslandController.Host {
 
     // ================= 绘制 =================
 
+    private int drawErrors = 0;
+
     @Override protected void onDraw(Canvas canvas) {
+        // 任何绘制异常都只记录、不向系统抛出：无障碍服务进程绝不能因一帧画面反复崩溃
+        try {
+            drawFrame(canvas);
+        } catch (Throwable t) {
+            drawErrors++;
+            Log.e(TAG, "onDraw failed", t);
+            Diag.log(TAG, "onDraw failed #" + drawErrors, t);
+            if (drawErrors >= 3) stopLoop();
+        }
+    }
+
+    private void drawFrame(Canvas canvas) {
         resolveTheme();
         float a = clamp01((float) cS.position);
         float overall = clamp01((float) aS.position);
@@ -710,11 +744,13 @@ public class IslandView extends View implements IslandController.Host {
 
         // 毛玻璃：顶部斜向高光 + 内描边，模拟磨砂玻璃的折射边缘
         if (theme == SettingsStore.THEME_GLASS) drawGlassSheen(canvas, tmp, overall);
+        if (theme == SettingsStore.THEME_LIQUID) drawLiquidGlass(canvas, tmp, overall);
 
         // 发丝描边：浅色主题靠它立住轮廓
-        if (theme == SettingsStore.THEME_LIGHT || theme == SettingsStore.THEME_GLASS) {
+        if (theme == SettingsStore.THEME_LIGHT || theme == SettingsStore.THEME_GLASS
+                || theme == SettingsStore.THEME_LIQUID) {
             hairPaint.setStyle(Paint.Style.STROKE);
-            hairPaint.setStrokeWidth(Math.max(1f, dp(theme == SettingsStore.THEME_GLASS ? 1.0f : 0.8f)));
+            hairPaint.setStrokeWidth(Math.max(1f, dp(theme == SettingsStore.THEME_LIGHT ? 0.8f : 1.0f)));
             hairPaint.setColor(colHair);
             hairPaint.setAlpha((int) (Color.alpha(colHair) * overall));
             canvas.drawPath(path, hairPaint);
@@ -754,6 +790,121 @@ public class IslandView extends View implements IslandController.Host {
         p.setShader(null);
         p.setAlpha(255);
         c.restoreToCount(save);
+    }
+
+    // ---- 液态玻璃（Liquid Glass）：流动光斑 + 斜向扫光 + 折射亮边 + 色散细边 ----
+    private RadialGradient lgBlobA, lgBlobB, lgBlobC;
+    private LinearGradient lgSweep, lgTopLight, lgBottomShade, lgRim, lgFringe;
+    private float lgRimH = -1f, lgFringeW = -1f;
+    private final RectF rect2 = new RectF();
+
+    /** 液态玻璃质感：半透明冰蓝底上叠加缓慢游走的光斑、周期性斜向扫光与折射边缘 */
+    private void drawLiquidGlass(Canvas c, RectF r, float a) {
+        if (lgBlobA == null) {
+            lgBlobA = new RadialGradient(0, 0, dp(96),
+                    new int[]{0x66FFFFFF, 0x1AFFFFFF, 0x00FFFFFF}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
+            lgBlobB = new RadialGradient(0, 0, dp(76),
+                    new int[]{0x4DB8E8FF, 0x1AB8E8FF, 0x00B8E8FF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+            lgBlobC = new RadialGradient(0, 0, dp(64),
+                    new int[]{0x33E0C8FF, 0x0DE0C8FF, 0x00E0C8FF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+            lgSweep = new LinearGradient(0, 0, dp(80), 0,
+                    new int[]{0x00FFFFFF, 0x38FFFFFF, 0x00FFFFFF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+            lgTopLight = new LinearGradient(0, 0, 0, dp(60),
+                    new int[]{0x4DFFFFFF, 0x14FFFFFF, 0x00FFFFFF}, new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP);
+            lgBottomShade = new LinearGradient(0, 0, 0, dp(46),
+                    new int[]{0x00000000, 0x33000000}, new float[]{0f, 1f}, Shader.TileMode.CLAMP);
+        }
+        float w = r.width(), h = r.height();
+        if (w <= 0 || h <= 0) return;
+        float tSec = (android.os.SystemClock.uptimeMillis() % 600000L) / 1000f;
+        float aa = clamp01(a);
+        int save = c.save();
+        c.clipPath(path);
+        p.setStyle(Paint.Style.FILL);
+
+        // 1) 顶部冷光带
+        int s2 = c.save();
+        c.translate(0, r.top);
+        c.clipRect(r.left, 0, r.right, dp(60));
+        p.setShader(lgTopLight);
+        p.setAlpha((int) (255 * aa));
+        c.drawRect(r.left, 0, r.right, dp(60), p);
+        c.restoreToCount(s2);
+
+        // 2) 三团缓慢游走的光斑：白 / 冰蓝 / 淡紫，模拟液体内部折射
+        drawBlob(c, lgBlobA, r.left + w * (0.26f + 0.12f * (float) Math.sin(tSec * 0.62f)),
+                r.top + h * (0.30f + 0.16f * (float) Math.cos(tSec * 0.47f)), dp(96), aa);
+        drawBlob(c, lgBlobB, r.left + w * (0.74f + 0.10f * (float) Math.sin(tSec * 0.53f + 1.3f)),
+                r.top + h * (0.64f + 0.14f * (float) Math.cos(tSec * 0.39f + 0.7f)), dp(76), aa);
+        drawBlob(c, lgBlobC, r.left + w * (0.52f + 0.16f * (float) Math.sin(tSec * 0.33f + 2.4f)),
+                r.top + h * (0.20f + 0.10f * (float) Math.cos(tSec * 0.58f + 1.9f)), dp(64), aa);
+
+        // 3) 斜向扫光带：约每 6 秒从左上滑过面板一次
+        float period = 6.2f;
+        float ph = (tSec % period) / period;
+        float bandW = dp(80);
+        float travel = w + h * 0.5f + bandW;
+        float sx = r.left - bandW - h * 0.25f + travel * ph;
+        int s3 = c.save();
+        c.rotate(-24f, r.centerX(), r.centerY());
+        c.translate(sx, r.top - dp(10));
+        p.setShader(lgSweep);
+        p.setAlpha((int) (255 * aa * 0.85f));
+        c.drawRect(0, 0, bandW, h + dp(20), p);
+        c.restoreToCount(s3);
+
+        // 4) 底部内阴影：给面板一点厚度
+        int s4 = c.save();
+        c.translate(0, r.bottom - dp(46));
+        c.clipRect(r.left, 0, r.right, dp(46));
+        p.setShader(lgBottomShade);
+        p.setAlpha((int) (255 * aa));
+        c.drawRect(r.left, 0, r.right, dp(46), p);
+        c.restoreToCount(s4);
+
+        // 5) 折射亮边（上亮下暗）+ 色散细边（左上偏青、右下偏粉）
+        if (lgRimH != h) {
+            lgRimH = h;
+            lgRim = new LinearGradient(0, 0, 0, h,
+                    new int[]{0xE6FFFFFF, 0x33FFFFFF, 0x1AFFFFFF, 0x99FFFFFF},
+                    new float[]{0f, 0.34f, 0.66f, 1f}, Shader.TileMode.CLAMP);
+        }
+        if (lgFringeW != w) {
+            lgFringeW = w;
+            lgFringe = new LinearGradient(0, 0, w, 0,
+                    new int[]{0x66A8E6FF, 0x00A8E6FF, 0x00FFD0E6, 0x59FFC8E0},
+                    new float[]{0f, 0.36f, 0.64f, 1f}, Shader.TileMode.CLAMP);
+        }
+        float inset = Math.max(1f, dp(1.0f));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, dp(1.2f)));
+        p.setShader(lgRim);
+        p.setAlpha((int) (255 * aa));
+        rect2.set(inset, inset, w - inset, h - inset);
+        int s5 = c.save();
+        c.translate(r.left, r.top);
+        c.drawRoundRect(rect2, Math.max(1f, curR - inset), Math.max(1f, curR - inset), p);
+        p.setStrokeWidth(Math.max(1f, dp(0.9f)));
+        p.setShader(lgFringe);
+        p.setAlpha((int) (255 * aa * 0.75f));
+        rect2.set(dp(2.4f), dp(2.4f), w - dp(2.4f), h - dp(2.4f));
+        c.drawRoundRect(rect2, Math.max(1f, curR - dp(2.4f)), Math.max(1f, curR - dp(2.4f)), p);
+        c.restoreToCount(s5);
+
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(null);
+        p.setAlpha(255);
+        c.restoreToCount(save);
+    }
+
+    private void drawBlob(Canvas c, RadialGradient g, float x, float y, float radius, float aa) {
+        int s = c.save();
+        c.translate(x, y);
+        p.setStyle(Paint.Style.FILL);
+        p.setShader(g);
+        p.setAlpha((int) (255 * aa));
+        c.drawCircle(0, 0, radius, p);
+        c.restoreToCount(s);
     }
 
     // ---------- 收起态 ----------

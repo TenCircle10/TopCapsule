@@ -52,22 +52,56 @@ public class IslandAccessibilityService extends AccessibilityService implements 
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
-        st = new SettingsStore(this);
-        IslandActions.init(this);
-        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         try {
-            String ime = Settings.Secure.getString(getContentResolver(),
-                    Settings.Secure.DEFAULT_INPUT_METHOD);
-            if (ime != null && ime.contains("/")) imePkg = ime.substring(0, ime.indexOf('/'));
-        } catch (Throwable ignored) {}
-        addIsland();
-        registerReceivers();
-        Log.i(TAG, "connected");
+            st = new SettingsStore(this);
+            IslandActions.init(this);
+            Diag.log("a11y", "onServiceConnected sdk=" + Build.VERSION.SDK_INT);
+            // 连续崩溃保护：进入安全模式后只保持连接、不绘制任何悬浮层
+            if (st.safeMode()) {
+                Log.w(TAG, "safe mode: overlay disabled until user recovers");
+                Diag.log("a11y", "safe mode active, overlay not mounted");
+                return;
+            }
+            wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+            if (wm == null) { Log.e(TAG, "WindowManager unavailable"); return; }
+            try {
+                String ime = Settings.Secure.getString(getContentResolver(),
+                        Settings.Secure.DEFAULT_INPUT_METHOD);
+                if (ime != null && ime.contains("/")) imePkg = ime.substring(0, ime.indexOf('/'));
+            } catch (Throwable ignored) {}
+            addIsland();
+            registerReceivers();
+            Log.i(TAG, "connected");
+            Diag.log("a11y", "overlay mounted, cutout=" + hasCut + " sbH=" + statusBarH);
+        } catch (Throwable t) {
+            Log.e(TAG, "onServiceConnected failed", t);
+            Diag.log("a11y", "onServiceConnected failed", t);
+        }
+    }
+
+    /** 用户在设置页点击「恢复绘制」：退出安全模式并重新挂载悬浮层 */
+    public static boolean recoverFromSafeMode() {
+        IslandAccessibilityService s = sInstance;
+        if (s == null || s.st == null) return false;
+        try {
+            s.st.setSafeMode(false);
+            if (s.wm == null) s.wm = (WindowManager) s.getSystemService(WINDOW_SERVICE);
+            if (s.wm == null) return false;
+            s.addIsland();
+            s.registerReceivers();
+            Diag.log("a11y", "recoverFromSafeMode -> " + (s.islandView != null));
+            return s.islandView != null;
+        } catch (Throwable t) {
+            Log.e(TAG, "recover failed", t);
+            Diag.log("a11y", "recover failed", t);
+            return false;
+        }
     }
 
     @Override public void onInterrupt() {}
 
     @Override public void onDestroy() {
+        Diag.log("a11y", "service destroyed");
         removeIsland();
         unregisterReceivers();
         sInstance = null;
@@ -145,6 +179,7 @@ public class IslandAccessibilityService extends AccessibilityService implements 
             h.postDelayed(new Runnable() { public void run() { measureCutout(); } }, 400);
         } catch (Throwable t) {
             Log.e(TAG, "addView failed", t);
+            Diag.log("a11y", "addView failed", t);
             islandView = null;
             touchView = null;
         }
@@ -350,7 +385,7 @@ public class IslandAccessibilityService extends AccessibilityService implements 
 
     private final BroadcastReceiver screenR = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            if (islandView != null) islandView.onScreenChanged();
+            try { if (islandView != null) islandView.onScreenChanged(); } catch (Throwable ignored) {}
         }
     };
 

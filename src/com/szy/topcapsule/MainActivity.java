@@ -354,6 +354,21 @@ public class MainActivity extends Activity {
         });
         root.addView(hero);
 
+        // ---------- 安全模式提示 ----------
+        if (st.safeMode()) {
+            header(root, "安全保护");
+            LinearLayout safeCard = card(root);
+            note(safeCard, "检测到胶囊在 10 分钟内连续崩溃 3 次，已自动暂停悬浮层绘制以防影响系统。"
+                    + "你的系统设置与无障碍开关均未被改动。");
+            addRow(safeCard, "恢复正常绘制", "重新挂载悬浮层（若仍异常会再次自动暂停）", chevron(),
+                    new View.OnClickListener() { @Override public void onClick(View v) {
+                        boolean ok = IslandAccessibilityService.recoverFromSafeMode();
+                        st.setSafeMode(false);
+                        toast(ok ? "已恢复绘制" : "请重新开关一次无障碍服务");
+                        recreate();
+                    } });
+        }
+
         // ---------- 权限 ----------
         header(root, "权限");
         LinearLayout perm = card(root);
@@ -385,12 +400,12 @@ public class MainActivity extends Activity {
         preview.setLayoutParams(plp);
         look.addView(preview);
 
-        chips = new TextView[4];
-        String[] names = {"深色", "浅色", "毛玻璃", "跟随封面"};
+        chips = new TextView[5];
+        String[] names = {"深色", "浅色", "毛玻璃", "跟随封面", "液态玻璃"};
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         chipRow.setPadding(dp(12), dp(2), dp(12), dp(8));
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < names.length; i++) {
             final int idx = i;
             TextView chip = text(names[i], 12f, LABEL, false);
             chip.setGravity(Gravity.CENTER);
@@ -640,6 +655,19 @@ public class MainActivity extends Activity {
                     IslandActions.setTorch(!IslandController.get().torchOn);
                 } });
 
+        header(root, "诊断与反馈");
+        LinearLayout diagCard = card(root);
+        addRow(diagCard, "导出诊断日志", "设备信息 + 运行日志 + 上次异常；可复制或分享给我排查问题", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { showDiag(); } });
+        addRow(diagCard, "清空日志与异常记录", "只清空本机记录，不影响任何设置", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) {
+                    Diag.clear();
+                    IslandApp.clear(MainActivity.this);
+                    Diag.log("diag", "logs cleared by user");
+                    toast("已清空日志");
+                    recreate();
+                } });
+
         header(root, "使用");
         LinearLayout helpCard = card(root);
         TextView help = text("单击药丸：按「手势与唤出」里的配置执行（默认展开当前卡片/快捷面板）\n"
@@ -678,6 +706,35 @@ public class MainActivity extends Activity {
 
         setContentView(sv);
         updateStatus();
+    }
+
+    /** 诊断日志：直接展示报告，并可复制或调起系统分享（文本形式，不读写存储） */
+    private void showDiag() {
+        Diag.log("ui", "diagnostic report generated");
+        final String report = Diag.report(this);
+        new AlertDialog.Builder(this)
+                .setTitle("诊断日志")
+                .setMessage(report)
+                .setPositiveButton("分享", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        try {
+                            Intent i = new Intent(Intent.ACTION_SEND);
+                            i.setType("text/plain");
+                            i.putExtra(Intent.EXTRA_SUBJECT, "顶栏胶囊诊断日志");
+                            i.putExtra(Intent.EXTRA_TEXT, report);
+                            startActivity(Intent.createChooser(i, "分享诊断日志"));
+                        } catch (Throwable t) {
+                            toast("无法调起分享，请改用复制");
+                        }
+                    }
+                })
+                .setNeutralButton("复制", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int w) {
+                        toast(Diag.copy(MainActivity.this, report) ? "已复制到剪贴板" : "复制失败");
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
     }
 
     /** 开源许可说明：按 MIT 协议要求随应用附带版权与许可声明 */

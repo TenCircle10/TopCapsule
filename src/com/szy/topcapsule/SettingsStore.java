@@ -23,6 +23,7 @@ public class SettingsStore {
     public static final int THEME_LIGHT = 1;
     public static final int THEME_GLASS = 2;
     public static final int THEME_ART = 3;
+    public static final int THEME_LIQUID = 4;
 
     /** 应用过滤模式 */
     public static final int FILTER_OFF = 0;
@@ -206,6 +207,10 @@ public class SettingsStore {
     public void put(String k, boolean v) { sp.edit().putBoolean(k, v).apply(); }
     public void put(String k, float v)   { sp.edit().putFloat(k, v).apply(); }
     public void put(String k, int v)     { sp.edit().putInt(k, v).apply(); }
+
+    /** 安全模式：短时间内连续崩溃后暂停胶囊绘制，避免服务反复崩溃 */
+    public boolean safeMode() { return sp.getBoolean("safe_mode", false); }
+    public void setSafeMode(boolean on) { sp.edit().putBoolean("safe_mode", on).apply(); }
 
     private static float clamp(float v, float lo, float hi) {
         return v < lo ? lo : (v > hi ? hi : v);
