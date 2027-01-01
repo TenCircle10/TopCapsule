@@ -165,9 +165,11 @@ public class IslandView extends View implements IslandController.Host {
     /** 收起/展开动画进行中：直接由宽度 wS 弹簧驱动卷轴开合，避免双弹簧叠加导致展不到目标宽度 */
     private boolean hideAnimating = false;
     private boolean collapseAnimating = false;
-    /** 竖向跟手下拉展开（对标小米一拉即开） */
-    private boolean expandDrag = false;
-    private float expandDragP = 0f;
+    /** 手势主轴锁定：1 横滑  2 上滑；上滑容许左右偏移，先触发的主轴胜出 */
+    private int gestureAxis = 0;
+    /** 上滑手势（独立设置项，与长按拖动/下拉展开/横滑互不冲突） */
+    private boolean upSwipeActive = false;
+    private float upSwipeAmount = 0f;
     /** 收起态宽度目标：卡片向内收拢到此宽度后直接切回小胶囊，不再向外弹一下 */
     private float lastCollapsedW = 0f;
     /** 胶囊被横向向内滑动暂时收起隐藏时，只保留一个透明触摸热区等待向外滑动唤出 */
@@ -2366,8 +2368,9 @@ public class IslandView extends View implements IslandController.Host {
                 swipeConsumed = false;
                 swipeAmount = 0f;
                 gestureMoved = false;
-                expandDrag = false;
-                expandDragP = 0f;
+                gestureAxis = 0;
+                upSwipeActive = false;
+                upSwipeAmount = 0f;
                 hideAnimating = false;
                 collapseAnimating = false;
                 if (swipeVt != null) { swipeVt.recycle(); swipeVt = null; }
@@ -2415,7 +2418,7 @@ public class IslandView extends View implements IslandController.Host {
                 ui.removeCallbacks(autoCollapseRun);
                 ui.postDelayed(longPressRun, 460);
                 if (st.dragMoveEnabled() && !expanded && ctl.state == IslandController.ST_NONE && !swipeHidden) {
-                    ui.postDelayed(armDragRun, 280);
+                    ui.postDelayed(armDragRun, 1100);
                 }
                 return true;
             }
@@ -2430,6 +2433,12 @@ public class IslandView extends View implements IslandController.Host {
                 if (Math.abs(mdx) > dp(12) || Math.abs(mdy) > dp(12)) {
                     gestureMoved = true;
                     ui.removeCallbacks(longPressRun);
+                    if (!dragArmed) ui.removeCallbacks(armDragRun);  // 必须静止按住 1.1s 才武装拖动
+                }
+                if (gestureAxis == 0 && (Math.abs(mdx) > dp(14) || Math.abs(mdy) > dp(14))) {
+                    if (mdy < -dp(14) && Math.abs(mdy) >= Math.abs(mdx) * 0.7f
+                            && st.gestureSwipeUp() != 4) gestureAxis = 2;
+                    else if (Math.abs(mdx) > Math.abs(mdy) * 1.15f) gestureAxis = 1;
                 }
                 // 隐藏状态：在热区任意位置横划一道即可唤出小胶囊（不直接展开）
                 if (swipeHidden) {
@@ -2449,10 +2458,24 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (expanded) {
                     if (Math.abs(mdx) > dp(14) || Math.abs(mdy) > dp(14)) ui.removeCallbacks(longPressRun);
+                    if (!upSwipeActive && !swipeActive && gestureAxis == 2
+                            && mdy < -dp(18) && st.gestureSwipeUp() != 4) {
+                        upSwipeActive = true;
+                        pressedIdx = -1;
+                        ui.removeCallbacks(longPressRun);
+                        startLoop();
+                        if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    }
+                    if (upSwipeActive) {
+                        upSwipeAmount = clamp01(-mdy / dp(56));
+                        bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
+                        invalidate();
+                        return true;
+                    }
                     if (pressedIdx >= 0 && Math.abs(mdx) > dp(10)) { pressedIdx = -1; invalidate(); }
                     // 从卡片左右边缘向中间滑：卷轴式对称收起，松手到位才 collapse
-                    if (!swipeActive && !swipeConsumed && Math.abs(mdx) > dp(14)
-                            && Math.abs(mdy) < Math.abs(mdx) / 2f
+                    if (!swipeActive && !swipeConsumed && gestureAxis == 1
+                            && Math.abs(mdx) > dp(14) && Math.abs(mdy) < Math.abs(mdx) / 2f
                             && Math.abs(downX - pillCx) > curW * 0.22f && isInward(downX, mdx)) {
                         swipeActive = true;
                         swipeInward = true;
@@ -2466,31 +2489,24 @@ public class IslandView extends View implements IslandController.Host {
                     }
                     return true;
                 }
-                if (!longPressFired && !expandDrag && mdy > dp(12)
-                        && mdy > Math.abs(mdx) * 1.2f) {
-                    expandDrag = true;
+                if (!longPressFired && !dragArmed && !swipeActive && gestureAxis == 2
+                        && mdy < -dp(18) && st.gestureSwipeUp() != 4) {
+                    upSwipeActive = true;
                     ui.removeCallbacks(longPressRun);
-                    ui.removeCallbacks(singleTapRun);
-                    lastTapTime = 0;
+                    ui.removeCallbacks(armDragRun);
                     startLoop();
+                    if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 }
-                if (expandDrag) {
-                    expandDragP = clamp01(mdy / dp(110));
-                    float avail = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(20);
-                    float maxW = Math.min((panelBaseW() + (ctl.state == IslandController.ST_MUSIC ? dp(18) : 0))
-                            * st.widthScale(), avail);
-                    float baseW = lastCollapsedW > 0 ? lastCollapsedW : idleW();
-                    wS.jumpTo(baseW + (maxW - baseW) * expandDragP);
-                    hS.jumpTo(idleH() + (dp(268) - idleH()) * expandDragP);
-                    eS.jumpTo(expandDragP);
-                    cS.jumpTo(expandDragP * 0.7f);
+                if (upSwipeActive) {
+                    upSwipeAmount = clamp01(-mdy / dp(56));
+                    bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
                     invalidate();
                     return true;
                 }
                 if (!longPressFired) {
                     // 仅「从任意一端向中间」的横滑收起隐藏；向外滑不直接展开（展开靠单击）
-                    if (!swipeActive && !dragMove && Math.abs(mdx) > dp(16)
-                            && Math.abs(mdy) < Math.abs(mdx) / 2f
+                    if (!swipeActive && !dragMove && gestureAxis == 1
+                            && Math.abs(mdx) > dp(16) && Math.abs(mdy) < Math.abs(mdx) / 2f
                             && Math.abs(downX - pillCx) > curW * 0.16f && isInward(downX, mdx)) {
                         swipeActive = true;
                         swipeInward = true;
@@ -2537,15 +2553,21 @@ public class IslandView extends View implements IslandController.Host {
                 ui.removeCallbacks(longPressRun);
                 ui.removeCallbacks(armDragRun);
                 dragArmed = false;
-                if (expandDrag) {
-                    expandDrag = false;
-                    float p = expandDragP;
-                    expandDragP = 0f;
-                    if (p > 0.35f && ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                        expand();
+                gestureAxis = 0;
+                if (upSwipeActive) {
+                    upSwipeActive = false;
+                    float p = upSwipeAmount;
+                    upSwipeAmount = 0f;
+                    float vy = 0f;
+                    if (swipeVt != null) {
+                        try { swipeVt.computeCurrentVelocity(1000); vy = -swipeVt.getYVelocity(); }
+                        catch (Throwable ignored) {}
+                    }
+                    bumpS.retarget(1f, dp(60));
+                    if ((p > 0.35f || vy > 400f) && ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                        doUpSwipeAction();
                     } else {
                         retargetAll();
-                        wS.kick(dp(60));
                     }
                     startLoop();
                     lastTapTime = 0;
@@ -2702,6 +2724,24 @@ public class IslandView extends View implements IslandController.Host {
         if (act == 1) openQuick();
         else if (act == 2) IslandActions.lockScreen();
         else if (act != 3) defaultEmerge();
+    }
+
+    /** 上滑动作：0 收起隐藏 1 快捷面板 2 打开当前应用 3 锁屏 4 无动作 */
+    private void doUpSwipeAction() {
+        int act = st.gestureSwipeUp();
+        if (act == 1) openQuick();
+        else if (act == 2) IslandActions.openForegroundApp();
+        else if (act == 3) IslandActions.lockScreen();
+        else if (act == 0) {
+            swipeHidden = true;
+            expanded = false;
+            ui.removeCallbacks(autoCollapseRun);
+            wS.jumpTo(0f);
+            aS.setTarget(0f);
+            cS.setTarget(0f);
+            if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            startLoop();
+        }
     }
 
     /** 双击胶囊动作：0 锁屏 1 快捷面板 2 无动作 */

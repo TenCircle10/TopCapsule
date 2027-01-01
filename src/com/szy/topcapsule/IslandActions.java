@@ -313,6 +313,22 @@ public class IslandActions {
         } catch (Throwable ignored) {}
     }
 
+    /** 打开当前前台应用（若没有则回退到媒体来源应用） */
+    public static void openForegroundApp() {
+        if (app == null) return;
+        try {
+            String pkg = ctl.foregroundPkg;
+            if (pkg == null || pkg.isEmpty() || pkg.equals(SettingsStore.SELF_PKG)) pkg = ctl.mediaPkg;
+            if (pkg == null || pkg.isEmpty()) return;
+            Intent i = app.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (i != null) {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                app.startActivity(i);
+                vibrate(14);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     /** 快捷面板：截屏（Android 9+ 无障碍全局动作） */
     public static void takeScreenshot() {
         try { IslandAccessibilityService.takeScreenshot(); } catch (Throwable ignored) {}

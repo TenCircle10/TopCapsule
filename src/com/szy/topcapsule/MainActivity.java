@@ -646,9 +646,29 @@ public class MainActivity extends Activity {
                                 new int[]{0, 1, 2, 3}, "gesture_long");
                     }
                 });
+        final String[] upOpts = {"收起隐藏胶囊", "打开快捷面板", "打开当前应用", "锁屏", "无动作"};
+        addRow(gesture, "上滑胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, upOpts[st.gestureSwipeUp()])),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final String[] labels = new String[upOpts.length];
+                        for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, upOpts[i]);
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(Loc.t(MainActivity.this, "上滑胶囊"))
+                                .setSingleChoiceItems(labels, st.gestureSwipeUp(),
+                                        new DialogInterface.OnClickListener() {
+                                            @Override public void onClick(DialogInterface d, int which) {
+                                                st.putGesture("gesture_swipe_up", which);
+                                                d.dismiss();
+                                                recreate();
+                                            }
+                                        })
+                                .setNegativeButton(Loc.t(MainActivity.this, "取消"), null)
+                                .show();
+                    }
+                });
         addRow(gesture, "快捷面板按钮", Loc.fmt(this, "当前：%s", quickButtonsLabel()),
                 chevron(), new View.OnClickListener() { @Override public void onClick(View v) { pickQuickButtons(); } });
-        note(gesture, "长按 0.28 秒震动确认后即可拖动调整胶囊位置；横向滑动：从任意一端向中间滑＝对称收起隐藏，隐藏后在热区任意位置横划一道＝唤出小胶囊；单击展开卡片，下拉胶囊可跟手展开，展开态点专辑封面直达播放器。重心始终固定；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
+        note(gesture, "长按 1.1 秒静止不动，震动确认后即可拖动调整胶囊位置；横向滑动：从任意一端向中间滑＝对称收起隐藏，隐藏后在热区任意位置横划一道＝唤出小胶囊；单击展开卡片，上滑按所选动作执行，展开态点专辑封面直达播放器。重心始终固定；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
 
         // ---------- 应用显示范围 ----------
         begin("filter", root);

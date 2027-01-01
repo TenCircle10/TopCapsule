@@ -146,6 +146,11 @@ public class SettingsStore {
     public int gestureDouble() { return sp.getInt("gesture_double", GESTURE_LOCK); }
     /** 长按胶囊：0 默认 1 快捷面板 2 锁屏 3 无动作 */
     public int gestureLong() { return sp.getInt("gesture_long", GESTURE_DEFAULT); }
+    /** 上滑胶囊：0 收起隐藏 1 快捷面板 2 打开当前应用 3 锁屏 4 无动作 */
+    public int gestureSwipeUp() {
+        int v = sp.getInt("gesture_swipe_up", 0);
+        return v < 0 || v > 4 ? 0 : v;
+    }
 
     public void putGesture(String key, int v) { sp.edit().putInt(key, v).apply(); }
     public void putAccent(int color) { sp.edit().putInt("accent_color", color).apply(); }

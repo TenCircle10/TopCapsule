@@ -171,6 +171,12 @@ public final class Loc {
         p("分享", "Share");
         p("复制", "Copy");
         p("关闭", "Close");
+        p("上滑胶囊", "Swipe up on capsule");
+        p("收起隐藏胶囊", "Hide capsule");
+        p("打开当前应用", "Open current app");
+        p("上滑胶囊", "Swipe up on capsule");
+        p("收起隐藏胶囊", "Hide capsule");
+        p("打开当前应用", "Open current app");
         p("歌词行数", "Lyric lines");
         p("单行", "Single line");
         p("多行（上下句虚化）", "Multiple lines (blurred neighbors)");
@@ -245,8 +251,8 @@ public final class Loc {
         p("胶囊高度", "Capsule height");
         p("胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出（卷轴式对称展开，重心固定）。液态玻璃两项仅对该主题生效。",
                 "Capsule height proportionally scales the collapsed pill's text, icons and width. Drag vertically to reposition; swipe horizontally to hide/summon with a symmetric scroll reveal around a fixed center. Liquid glass sliders apply to that theme only.");
-        p("长按 0.28 秒震动确认后即可拖动调整胶囊位置；横向滑动：从任意一端向中间滑＝对称收起隐藏，隐藏后在热区任意位置横划一道＝唤出小胶囊；单击展开卡片，下拉胶囊可跟手展开，展开态点专辑封面直达播放器。重心始终固定；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。",
-                "Hold 0.28s for a haptic confirmation, then drag to reposition the capsule; horizontal swipe: from either edge toward the center rolls it shut, and once hidden, any horizontal swipe in the touch zone summons the small capsule. Tap to expand; pull down to expand with your finger; tap the album cover to open the player. The center stays fixed; turning off 'Allow dragging capsule' locks its position. Lock screen requires Android 9+; swipe down elsewhere on the status bar to open notifications.");
+        p("长按 1.1 秒静止不动，震动确认后即可拖动调整胶囊位置；横向滑动：从任意一端向中间滑＝对称收起隐藏，隐藏后在热区任意位置横划一道＝唤出小胶囊；单击展开卡片，上滑按所选动作执行，展开态点专辑封面直达播放器。重心始终固定；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。",
+                "Hold still for 1.1s for a haptic confirmation, then drag to reposition the capsule; horizontal swipe: from either edge toward the center rolls it shut, and once hidden, any horizontal swipe in the touch zone summons the small capsule. Tap to expand; swipe up for the configured action; tap the album cover to open the player. The center stays fixed; turning off 'Allow dragging capsule' locks its position. Lock screen requires Android 9+; swipe down elsewhere on the status bar to open notifications.");
         p("通知优先级", "Notification priority");
         p("名单内按名次优先显示，名单外按到达时间先后", "Listed apps show first in order; others follow arrival time");
         p("添加应用…", "Add app…");
