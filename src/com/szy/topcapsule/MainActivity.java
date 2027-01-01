@@ -1,6 +1,7 @@
 package com.szy.topcapsule;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.app.TimePickerDialog;
 import android.content.Context;
@@ -649,6 +650,8 @@ public class MainActivity extends Activity {
         help.setPadding(dp(16), dp(14), dp(16), dp(14));
         help.setLineSpacing(dp(4), 1f);
         helpCard.addView(help);
+        addRow(helpCard, "开源许可", "MIT License · 基于 SmartIsland 改造，保留原作者版权声明", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { showLicense(); } });
 
         String crash = IslandApp.last(this);
         if (!TextUtils.isEmpty(crash)) {
@@ -675,6 +678,41 @@ public class MainActivity extends Activity {
 
         setContentView(sv);
         updateStatus();
+    }
+
+    /** 开源许可说明：按 MIT 协议要求随应用附带版权与许可声明 */
+    private static final String LICENSE_TEXT =
+            "MIT License\n\n"
+            + "Copyright (c) 2025 SmartIsland contributors\n"
+            + "Copyright (c) 2027 szy (modifications)\n\n"
+            + "Permission is hereby granted, free of charge, to any person obtaining a copy "
+            + "of this software and associated documentation files (the \"Software\"), to deal "
+            + "in the Software without restriction, including without limitation the rights "
+            + "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell "
+            + "copies of the Software, and to permit persons to whom the Software is "
+            + "furnished to do so, subject to the following conditions://n//n"
+            + "The above copyright notice and this permission notice shall be included in all "
+            + "copies or substantial portions of the Software.\n\n"
+            + "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR "
+            + "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, "
+            + "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE "
+            + "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER "
+            + "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, "
+            + "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE "
+            + "SOFTWARE.\n\n"
+            + "————\n"
+            + "顶栏胶囊（TopCapsule）是基于开源项目 SmartIsland（MIT）的改造版：\n"
+            + "已移除 Shizuku 提权、无障碍自动回写守护与机型硬编码，精简权限，\n"
+            + "更换包名、应用名、图标、插画与演示文案，不含任何第三方商业字体，\n"
+            + "并以独立密钥签名发布。\n"
+            + "歌词通过 LRCLIB / 网易云公开接口按歌名与歌手实时检索，本应用不存储、不分发歌词文本。";
+
+    private void showLicense() {
+        new AlertDialog.Builder(this)
+                .setTitle("开源许可")
+                .setMessage(LICENSE_TEXT)
+                .setPositiveButton("知道了", null)
+                .show();
     }
 
     private void styleChips() {

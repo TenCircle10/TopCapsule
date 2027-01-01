@@ -97,10 +97,12 @@ PY
             -dname "CN=TopCapsule, OU=szy, O=TopCapsule, L=Beijing, C=CN" >/dev/null 2>&1
         echo "    已生成独立密钥库：$JKS"
     fi
+    rm -f "$APK" "$APK.idsig"
     "$JDK_HOME/bin/java" -jar "$BT/lib/apksigner.jar" sign \
         --ks "$JKS" --ks-key-alias topcapsule --ks-pass "pass:$STORE_PASS" \
         --key-pass "pass:$STORE_PASS" \
         --v1-signing-enabled true --v2-signing-enabled true \
+        --v3-signing-enabled true --v4-signing-enabled false \
         --out "$APK" "$OUT/aligned.apk"
     rm -f "$OUT/aligned.apk" "$OUT/unsigned.apk" "$OUT/base.apk"
     echo "==> 产物：$APK"

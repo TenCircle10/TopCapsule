@@ -71,6 +71,7 @@ bash build.sh --clean --check
 
 ## 条款
 
-- 原项目：SmartIsland contributors，MIT License（见 `LICENSE`）。
+- 原项目：[Android-Smart-Island](https://github.com/shiroko-fo-CN/Android-Smart-Island)（SmartIsland contributors），MIT License。
+- 本改造版同样以 MIT 协议发布，`LICENSE` 保留原作者版权声明并追加修改者版权行；应用内「使用 → 开源许可」亦附完整 MIT 文本。
 - 本改造版：同样以 MIT 协议发布；不含原项目名称/图标/字体等标识性素材。
 - 未上传任何统计数据，无第三方 SDK，无广告。
