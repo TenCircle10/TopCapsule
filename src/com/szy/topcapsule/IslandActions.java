@@ -47,6 +47,11 @@ public class IslandActions {
         if (durationMs > 0) h.postDelayed(restoreRun, durationMs);
     }
 
+    /** 用户主动展开/长按打开面板时取消尚未到期的临时状态恢复，避免面板突然跳回音乐歌词 */
+    public static void cancelTransientRestore() {
+        h.removeCallbacks(restoreRun);
+    }
+
     public static void restoreBase() {
         ctl.setState(baseState, 0);
     }
