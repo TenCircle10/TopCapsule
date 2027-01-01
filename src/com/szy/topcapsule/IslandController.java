@@ -25,6 +25,8 @@ public class IslandController {
     public interface Host {
         void onStateChanged();
         void onFrameSize(int w, int h);
+        /** 唤起外部应用后把展开卡片收回单行小胶囊 */
+        void collapseCard();
     }
 
     private static volatile IslandController sInstance;

@@ -119,7 +119,12 @@ public class SettingsStore {
     // ---------- 位置与尺寸（范围放宽，可为负） ----------
     public float offsetY()   { return sp.getFloat("offset_y", 0f); }
     public float offsetX()   { return sp.getFloat("offset_x", 0f); }
+    /** 收起（单行）胶囊宽度倍率 0.4~3.0 */
     public float widthScale(){ return clamp(sp.getFloat("width_scale", 1f), 0.4f, 3f); }
+    /** 展开卡片宽度与收起单行同宽 */
+    public boolean expandedWidthSame() { return sp.getBoolean("expanded_width_same", false); }
+    /** 展开卡片宽度倍率 0.4~2.0（相对屏幕自适应基准宽度） */
+    public float expandedWidthScale() { return clamp(sp.getFloat("expanded_width_scale", 1f), 0.4f, 2f); }
     /** 背景不透明度 0.35~1.0 */
     public float bgAlpha()   { return clamp(sp.getFloat("bg_alpha", 0.92f), 0.35f, 1f); }
     /** 圆角缩放 0.4~1.6 */

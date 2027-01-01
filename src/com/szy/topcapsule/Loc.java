@@ -170,6 +170,10 @@ public final class Loc {
         p("诊断日志", "Diagnostic log");
         p("分享", "Share");
         p("复制", "Copy");
+        p("收起宽度（单行）", "Collapsed width (pill)");
+        p("展开宽度", "Expanded width");
+        p("展开宽度 = 收起宽度", "Expanded width = collapsed width");
+        p("开启后展开卡片与单行胶囊同宽", "Use the same width for the expanded card and collapsed pill");
         p("关闭", "Close");
         p("动效风格", "Motion style");
         p("舒缓", "Gentle");

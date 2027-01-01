@@ -230,7 +230,8 @@ public class MainActivity extends Activity {
     }
 
     private boolean isPercentKey(String key) {
-        return "lyrics_font_scale".equals(key) || "width_scale".equals(key) || "bg_alpha".equals(key)
+        return "lyrics_font_scale".equals(key) || "width_scale".equals(key)
+                || "expanded_width_scale".equals(key) || "bg_alpha".equals(key)
                 || "radius_scale".equals(key) || "font_scale".equals(key)
                 || "height_scale".equals(key)
                 || "lg_intensity".equals(key) || "lg_speed".equals(key);
@@ -238,6 +239,7 @@ public class MainActivity extends Activity {
 
     private float sliderValue(SettingsStore st, String key) {
         if ("width_scale".equals(key)) return st.widthScale() * 100f;
+        if ("expanded_width_scale".equals(key)) return st.expandedWidthScale() * 100f;
         if ("bg_alpha".equals(key)) return st.bgAlpha() * 100f;
         if ("radius_scale".equals(key)) return st.radiusScale() * 100f;
         if ("font_scale".equals(key)) return st.fontScale() * 100f;
@@ -593,7 +595,18 @@ public class MainActivity extends Activity {
         addSliderRow(look, "胶囊高度", "height_scale", 60, 160, "%");
         addSliderRow(look, "垂直位置", "offset_y", -250, 400, " dp");
         addSliderRow(look, "水平位置", "offset_x", -400, 400, " dp");
-        addSliderRow(look, "胶囊宽度", "width_scale", 40, 300, "%");
+        addSliderRow(look, "收起宽度（单行）", "width_scale", 40, 300, "%");
+        addRow(look, "展开宽度 = 收起宽度", "开启后展开卡片与单行胶囊同宽",
+                switchWith(st.expandedWidthSame(), new IslandSwitch.OnChange() {
+                    @Override public void onChanged(boolean v) {
+                        st.put("expanded_width_same", v);
+                        IslandController.get().notifyChanged();
+                        recreate();
+                    }
+                }), null);
+        if (!st.expandedWidthSame()) {
+            addSliderRow(look, "展开宽度", "expanded_width_scale", 40, 200, "%");
+        }
         addSliderRow(look, "背景不透明度", "bg_alpha", 35, 100, "%");
         addSliderRow(look, "圆角大小", "radius_scale", 40, 160, "%");
         addSliderRow(look, "文字大小", "font_scale", 85, 125, "%");

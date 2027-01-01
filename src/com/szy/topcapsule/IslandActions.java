@@ -325,6 +325,8 @@ public class IslandActions {
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 app.startActivity(i);
                 vibrate(14);
+                // 唤起其他应用：卡片退回单行胶囊
+                try { if (ctl.host != null) ctl.host.collapseCard(); } catch (Throwable ignored) {}
             }
         } catch (Throwable ignored) {}
     }
