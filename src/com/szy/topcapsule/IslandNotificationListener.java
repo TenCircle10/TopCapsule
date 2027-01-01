@@ -151,6 +151,11 @@ public class IslandNotificationListener extends NotificationListenerService {
             applyBatteryMonitor(sbn, new SettingsStore(this));
             return;
         }
+        // Tomato 番茄钟常驻通知：不弹胶囊，而是解析倒计时显示到专属胶囊
+        if (TOMATO_PKG.equals(pkg)) {
+            applyTomato(sbn, new SettingsStore(this));
+            return;
+        }
 
         SettingsStore st = new SettingsStore(this);
         if (!st.notifEnabled()) return;
@@ -220,6 +225,62 @@ public class IslandNotificationListener extends NotificationListenerService {
             }
         }
         present(p, st);
+    }
+
+    // ================= Tomato 番茄钟适配 =================
+
+    private static final String TOMATO_PKG = "org.nsh07.pomodoro";
+    private static final java.util.regex.Pattern TOMATO_TIME =
+            java.util.regex.Pattern.compile("(\\d{1,2}):([0-5]\\d)(?::([0-5]\\d))?");
+
+    /** 从 Tomato 常驻通知里读取 mm:ss 倒计时与「专注/休息」阶段，展示在计时胶囊 */
+    private void applyTomato(StatusBarNotification sbn, SettingsStore st) {
+        if (!st.tomatoEnabled()) return;
+        Notification n = sbn.getNotification();
+        if (n == null) return;
+        StringBuilder sb = new StringBuilder();
+        if (n.extras != null) {
+            String[] keys = {
+                    Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG,
+                    Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT,
+                    Notification.EXTRA_SUB_TEXT, Notification.EXTRA_INFO_TEXT
+            };
+            for (String k : keys) {
+                CharSequence cs = n.extras.getCharSequence(k);
+                if (cs != null && cs.length() > 0) sb.append(cs).append(' ');
+            }
+        }
+        String txt = sb.toString();
+        java.util.regex.Matcher m = TOMATO_TIME.matcher(txt);
+        if (!m.find()) return;
+        String remain = m.group(1) + ":" + m.group(2);
+        String phase = null;
+        String low = txt.toLowerCase(java.util.Locale.ROOT);
+        if (low.contains("休息") || low.contains("break")) phase = "休息";
+        else if (low.contains("专注") || low.contains("focus")) phase = "专注";
+
+        IslandController ctl = IslandController.get();
+        boolean changed = !remain.equals(ctl.tomatoRemain)
+                || !String.valueOf(phase).equals(String.valueOf(ctl.tomatoPhase));
+        ctl.tomatoRemain = remain;
+        ctl.tomatoPhase = phase;
+        ctl.tomatoAt = System.currentTimeMillis();
+        if (!ctl.tomatoRunning || changed) {
+            boolean first = !ctl.tomatoRunning;
+            ctl.tomatoRunning = true;
+            if (first) ctl.setState(IslandController.ST_TIMER, 0);
+            ctl.notifyChanged();
+        }
+    }
+
+    @Override public void onNotificationRemoved(StatusBarNotification sbn) {
+        if (sbn == null || !TOMATO_PKG.equals(sbn.getPackageName())) return;
+        IslandController ctl = IslandController.get();
+        ctl.tomatoRunning = false;
+        ctl.tomatoRemain = null;
+        ctl.tomatoPhase = null;
+        if (ctl.state == IslandController.ST_TIMER) IslandActions.restoreBase();
+        ctl.notifyChanged();
     }
 
     // ================= Battery Monitor 适配 =================

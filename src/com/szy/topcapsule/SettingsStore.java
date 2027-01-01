@@ -96,6 +96,8 @@ public class SettingsStore {
     public void setMotionStyle(int v) { sp.edit().putInt("motion_style", v).apply(); }
     /** 是否解析 Battery Monitor 常驻通知，把温度/电压/电流显示到电池胶囊 */
     public boolean batteryMonitorEnabled() { return sp.getBoolean("bm_battery", true); }
+    /** 是否解析 Tomato 番茄钟常驻通知，显示倒计时胶囊（只读） */
+    public boolean tomatoEnabled() { return sp.getBoolean("tomato_capsule", true); }
     public boolean landscapeHide()     { return sp.getBoolean("landscape_hide", false); }
 
     /** 歌词（离线缓存 + 在线拉取） */

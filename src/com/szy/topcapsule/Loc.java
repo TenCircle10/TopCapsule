@@ -174,6 +174,12 @@ public final class Loc {
         p("展开宽度", "Expanded width");
         p("展开宽度 = 收起宽度", "Expanded width = collapsed width");
         p("开启后展开卡片与单行胶囊同宽", "Use the same width for the expanded card and collapsed pill");
+        p("番茄钟胶囊", "Tomato capsule");
+        p("从 Tomato 常驻通知读取倒计时（只读，不代点控制）", "Read countdown from Tomato's persistent notification (read-only)");
+        p("番茄钟", "Pomodoro");
+        p("专注", "Focus");
+        p("休息", "Break");
+        p("打开番茄钟", "Open Tomato");
         p("关闭", "Close");
         p("动效风格", "Motion style");
         p("舒缓", "Gentle");

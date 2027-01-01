@@ -86,6 +86,11 @@ public class IslandController {
     public volatile boolean timerRunning = false;
     public volatile boolean timerPaused = false;
     public volatile long timerPausedRemainMs = 0L;
+    /** Tomato 番茄钟常驻通知解析出的倒计时与阶段（只读展示） */
+    public volatile String tomatoRemain = null;
+    public volatile String tomatoPhase = null;
+    public volatile long tomatoAt = 0L;
+    public volatile boolean tomatoRunning = false;
 
     // ---- 通知 ----
     public volatile CharSequence notifTitle = null;

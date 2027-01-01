@@ -868,6 +868,8 @@ public class MainActivity extends Activity {
                         ? Loc.t(this, "读取常驻通知中的温度/电压/电流")
                         : Loc.fmt(this, "当前：%s", IslandController.get().batteryExtra),
                 iosSwitch("bm_battery", true), null);
+        addRow(feat, "番茄钟胶囊", "从 Tomato 常驻通知读取倒计时（只读，不代点控制）",
+                iosSwitch("tomato_capsule", true), null);
         addRow(feat, "计时器", "快捷面板内置倒计时", iosSwitch("timer", true), null);
         addRow(feat, "通知提醒", "通知以胶囊形式弹出，显示真实应用图标", iosSwitch("notif", true), null);
         addRow(feat, "耳机连接提示", "插入耳机时轻提示", iosSwitch("headset", true), null);

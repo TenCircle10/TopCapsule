@@ -165,6 +165,8 @@ public class IslandView extends View implements IslandController.Host {
     private float lastSwipeX = 0f;
     /** 跟手收拢到窄于阈值时的上浮渐隐进度 0~1 */
     private float swipeFade = 0f;
+    /** 是否从胶囊两端起手：两端严格 1:1，中间侧先快追手再缓收 */
+    private boolean swipeFromEdge = false;
     private android.view.VelocityTracker swipeVt;
     /** 收起/展开动画进行中：直接由宽度 wS 弹簧驱动卷轴开合，避免双弹簧叠加导致展不到目标宽度 */
     private boolean hideAnimating = false;
@@ -661,7 +663,10 @@ public class IslandView extends View implements IslandController.Host {
                     th = Math.max(th, dp(38) * hs);
                     break;
                 }
-                case IslandController.ST_TIMER: tw = Math.max(tw, scaled(122) * hs); th = Math.max(th, dp(38) * hs); break;
+                case IslandController.ST_TIMER:
+                    tw = Math.max(tw, (ctl.tomatoRunning ? scaled(152) : scaled(122)) * hs);
+                    th = Math.max(th, dp(38) * hs);
+                    break;
                 case IslandController.ST_NOTIF: {
                     String t = ctl.notifTitle == null ? tr("新通知") : ctl.notifTitle.toString();
                     tw = Math.max(tw, fitWidth(t, 12f, 20 + 8 + 18, 150, 286) * hs);
@@ -1216,9 +1221,15 @@ public class IslandView extends View implements IslandController.Host {
             case IslandController.ST_MUSIC:
                 drawMusicMini(c, left, right, cy, a, hs);
                 break;
-            case IslandController.ST_TIMER:
-                drawIconText(c, ICON_HOURGLASS, fmtTimer(), pillCx, cy, 13f * hs, colText, colText, a, hs);
+            case IslandController.ST_TIMER: {
+                String lbl = fmtTimer();
+                if (ctl.tomatoRunning) {
+                    String ph = ctl.tomatoPhase == null ? tr("番茄钟") : tr(ctl.tomatoPhase);
+                    lbl = ph + " " + lbl;
+                }
+                drawIconText(c, ICON_HOURGLASS, lbl, pillCx, cy, 13f * hs, colText, colText, a, hs);
                 break;
+            }
             case IslandController.ST_NOTIF:
                 drawNotifMini(c, left, right, cy, a, hs);
                 break;
@@ -1425,6 +1436,30 @@ public class IslandView extends View implements IslandController.Host {
                 break;
             }
             case IslandController.ST_TIMER: {
+                if (ctl.tomatoRunning) {
+                    // Tomato 番茄钟：只读倒计时专用卡，不提供无法调用其内部 API 的伪控制
+                    text(c, tr("番茄钟") + (ctl.tomatoPhase == null ? "" : " · " + tr(ctl.tomatoPhase)),
+                            left + pad, top + dp(22), 10.5f, colSub, false,
+                            Paint.Align.LEFT, a, w - 2 * pad);
+                    text(c, fmtTimer(), left + w / 2f, top + dp(88), 40f, colText, true,
+                            Paint.Align.CENTER, a, w - 2 * pad);
+                    btns.add(mkBtn(left + w / 2f - dp(68), top + dp(148), dp(136), dp(34),
+                            tr("打开番茄钟"), 0, new Runnable() {
+                                @Override public void run() {
+                                    try {
+                                        Intent i = getContext().getPackageManager()
+                                                .getLaunchIntentForPackage("org.nsh07.pomodoro");
+                                        if (i != null) {
+                                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                            getContext().startActivity(i);
+                                            collapse();
+                                        }
+                                    } catch (Throwable ignored) {}
+                                }
+                            }, false));
+                    drawBtnRow(c, a);
+                    break;
+                }
                 text(c, tr("计时器"), left + pad, top + dp(22), 10.5f, colSub, false,
                         Paint.Align.LEFT, a, w - 2 * pad);
                 text(c, fmtTimer(), left + w / 2f, top + dp(88), 40f, colText, true,
@@ -2454,9 +2489,13 @@ public class IslandView extends View implements IslandController.Host {
         float dir = downX < pillCx ? 1f : -1f;
         float step = (x - lastSwipeX) * dir;
         lastSwipeX = x;
-        // 1:1 跟手：手指移动多少 px，胶囊总宽度就缩减多少 px（左右各内收一半）
         float baseW = Math.max(dp(40), expanded ? curW : idleW());
-        swipeProgress = Math.max(0f, Math.min(1f, swipeProgress + step / baseW));
+        // 两端起手严格 1:1；从靠中间的两侧起手则先快速追上手，再渐进加阻尼慢慢向内收
+        float gain;
+        if (swipeFromEdge) gain = 1f;
+        else if (swipeProgress < 0.14f) gain = 1.55f;
+        else gain = 0.85f - 0.40f * clamp01((swipeProgress - 0.14f) / 0.7f);
+        swipeProgress = Math.max(0f, Math.min(1f, swipeProgress + step * gain / baseW));
     }
 
     @Override public boolean onTouchEvent(MotionEvent ev) {
@@ -2477,6 +2516,7 @@ public class IslandView extends View implements IslandController.Host {
                 swipeActive = false;
                 swipeConsumed = false;
                 swipeProgress = 0f;
+                swipeFromEdge = false;
                 lastSwipeX = 0f;
                 swipeFade = 0f;
                 gestureMoved = false;
@@ -2593,6 +2633,7 @@ public class IslandView extends View implements IslandController.Host {
                         swipeActive = true;
                         swipeInward = true;
                         swipeProgress = 0f;
+                        swipeFromEdge = Math.abs(downX - pillCx) > curW * 0.28f;
                         lastSwipeX = x;
                         ui.removeCallbacks(longPressRun);
                         startLoop();
@@ -2626,6 +2667,7 @@ public class IslandView extends View implements IslandController.Host {
                         swipeActive = true;
                         swipeInward = true;
                         swipeProgress = 0f;
+                        swipeFromEdge = Math.abs(downX - pillCx) > curW * 0.28f;
                         lastSwipeX = x;
                         ui.removeCallbacks(longPressRun);
                         ui.removeCallbacks(singleTapRun);
@@ -2708,7 +2750,7 @@ public class IslandView extends View implements IslandController.Host {
                     float dir = downX < pillCx ? 1f : -1f;
                     float inwardV = vx * dir;
                     boolean fastFling = inwardV > 420f;
-                    boolean fired = swipeProgress > 0.42f || fastFling;
+                    boolean fired = swipeProgress > 0.36f || fastFling;
                     float p = swipeProgress;
                     float fadeAtRelease = swipeFade;
                     swipeProgress = 0f;
@@ -2937,6 +2979,10 @@ public class IslandView extends View implements IslandController.Host {
     }
 
     private String fmtTimer() {
+        if (ctl.tomatoRunning && ctl.tomatoRemain != null
+                && System.currentTimeMillis() - ctl.tomatoAt < 5000L) {
+            return ctl.tomatoRemain;
+        }
         long remain;
         if (ctl.timerPaused) remain = Math.max(0, ctl.timerPausedRemainMs);
         else if (ctl.timerEndAt == 0) remain = 0;
