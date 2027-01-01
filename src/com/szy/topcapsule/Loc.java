@@ -220,6 +220,9 @@ public final class Loc {
         p("高温阈值 · 充电", "High temp · charging");
         p("高温阈值 · 未充电", "High temp · idle");
         p("高温解除温度", "High temp clear threshold");
+        p("搜索应用名称或包名…", "Search app name or package…");
+        p("共 %d 个可启动应用。可按名称或包名搜索，修改后立即生效，无需重启无障碍服务。",
+                "%d launchable apps. Search by name or package; changes apply immediately without restarting the accessibility service.");
         p("关闭", "Close");
         p("动效风格", "Motion style");
         p("舒缓", "Gentle");

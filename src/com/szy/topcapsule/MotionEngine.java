@@ -16,6 +16,8 @@ final class MotionEngine {
     final Spring pressS = new Spring(1f);
     final Spring bumpS = new Spring(1f);
     final Spring dualSwapS = new Spring(0f);
+    /** 双岛小球被展开卡片吸附的进度 0~1 */
+    final Spring dualAbsorbS = new Spring(0f);
 
     private final SettingsStore st;
 
@@ -24,6 +26,7 @@ final class MotionEngine {
         pressS.stiffness = 380; pressS.damping = 20;   // ζ≈0.51，按钮按压回弹
         bumpS.stiffness = 400; bumpS.damping = 22;     // ζ≈0.55，整体挤压回弹
         dualSwapS.stiffness = 320; dualSwapS.damping = 24;
+        dualAbsorbS.stiffness = 260; dualAbsorbS.damping = 24;
         apply(MotionSpec.open(st.motionStyle()));
     }
 
@@ -60,6 +63,7 @@ final class MotionEngine {
         moving |= !pressS.step(dt);
         moving |= !bumpS.step(dt);
         moving |= !dualSwapS.step(dt);
+        moving |= !dualAbsorbS.step(dt);
         return moving;
     }
 }

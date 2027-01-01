@@ -52,9 +52,9 @@ public class IslandActions {
         h.removeCallbacks(restoreRun);
         h.removeCallbacks(clearSecondaryRun);
         // 音乐/视频播放时，通知、计时、电量温度作为第二岛小圆球并存，不顶掉主岛
+        // 电量/温度提醒必须占据主胶囊：点开就展示电量详情，不会被底下的音乐顶掉
         boolean secondary = state == IslandController.ST_NOTIF
-                || state == IslandController.ST_TIMER
-                || state == IslandController.ST_BATTERY_ALERT;
+                || state == IslandController.ST_TIMER;
         if (secondary && (ctl.playing || ctl.state == IslandController.ST_MUSIC)) {
             ctl.secondaryState = state;
             ctl.secondaryAt = System.currentTimeMillis();

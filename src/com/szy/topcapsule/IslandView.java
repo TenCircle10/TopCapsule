@@ -291,6 +291,7 @@ public class IslandView extends View implements IslandController.Host {
     };
 
     private void tick(double dt) {
+        eng.dualAbsorbS.setTarget(expanded && ctl.secondaryState != IslandController.ST_NONE ? 1f : 0f);
         boolean moving = eng.step(dt);
         long shakeEl = shakeStart > 0 ? android.os.SystemClock.uptimeMillis() - shakeStart : -1L;
         if (shakeEl >= 0 && shakeEl < 420L) {
@@ -445,7 +446,7 @@ public class IslandView extends View implements IslandController.Host {
         float alpha = clamp01((float) eng.aS.position);
         // 双岛：热区覆盖主胶囊与小圆球，点圆球可横向互换
         if (!expanded && ctl.secondaryState != IslandController.ST_NONE && alpha > 0.06f) {
-            float le = dualLeftCx - dualDotD / 2f - dp(10);
+            float le = dualLeftCx - dualFullW / 2f - dp(10);
             float re = dualRightCx + dualFullW / 2f + dp(10);
             float th = Math.max(curH + dp(32), dp(60));
             if (le >= re || !visibleTarget()) {
@@ -952,35 +953,38 @@ public class IslandView extends View implements IslandController.Host {
     }
 
     /**
-     * 双灵动岛：中心永远是一枚完整胶囊，其左侧一枚直径等于胶囊厚度的圆球。
-     * 点圆球后：原中心胶囊缩成左侧圆球，新胶囊原地占据中心；点屏幕其他位置归位。
+     * 双灵动岛：左右两个固定槽位，左槽初始为小球、右槽初始为原胶囊。
+     * 点击小球后它就地横向展开成左胶囊，原右胶囊同步缩成右小球；点屏幕其他地方归位。
+     * 小球直径与竖直中心均严格等于当前胶囊高度，主题色跟随胶囊强调色。
      */
     private void drawDualIslands(Canvas canvas) {
-        float fullW = Math.max(idleW(), curW)
-                * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
-        float ballD = idleH() * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
-        float gap = dp(8) * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
-        float cxc = centerXFor(fullW + ballD + gap * 2f);
-        float bxc = cxc - fullW / 2f - gap - ballD / 2f;
-        dualLeftCx = bxc; dualRightCx = cxc; dualFullW = fullW; dualDotD = ballD;
-        float p = clamp01((float) eng.dualSwapS.position);
-        float mid = (float) Math.sin(Math.PI * p);
-        float cw = fullW * (1f - 0.18f * mid);   // 交换瞬间中心胶囊轻微收腰回弹
-        float bd = ballD * (1f + 0.22f * mid);   // 左侧圆球同步鼓起
+        float shrink = swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f;
+        float fullW = Math.max(idleW(), curW) * shrink;
+        float ballD = curH * shrink;              // 与胶囊厚度完全一致
+        float gap = dp(8) * shrink;
+        float total = ballD + gap + fullW;
+        float anchor = centerXFor(total);
+        float cxl = anchor - total / 2f + ballD / 2f;
+        float cxr = anchor + total / 2f - fullW / 2f;
+        dualLeftCx = cxl; dualRightCx = cxr; dualFullW = fullW; dualDotD = ballD;
+        float p01 = clamp01((float) eng.dualSwapS.position);
+        float mid = (float) Math.sin(Math.PI * p01);
+        float wl = ballD + (fullW - ballD) * p01;
+        float wr = fullW + (ballD - fullW) * p01;
         float overall = clamp01((float) eng.aS.position);
         if (overall <= 0.004f) return;
-        float cy = pillTop + idleH() / 2f;
-        int centerState = p < 0.5f ? ctl.state : ctl.secondaryState;
-        int ballState = p < 0.5f ? ctl.secondaryState : ctl.state;
-        drawOneIsland(canvas, centerState, overall, cw, cxc);
-        drawSatelliteDot(canvas, bxc, cy, bd, dualDotColor(ballState), overall);
-    }
-
-    private int dualDotColor(int state) {
-        if (state == IslandController.ST_BATTERY_ALERT) {
-            return ctl.batteryAlertHot ? 0xFFFF9F0A : batteryTierColor(ctl.batteryLevel);
+        float cy = pillTop + curH / 2f;           // 竖直中心与胶囊平齐
+        float sq = 1f + 0.10f * mid;
+        if (wl > ballD * 1.6f) {
+            drawOneIsland(canvas, ctl.secondaryState, overall, wl * sq, cxl);
+        } else {
+            drawSatelliteDot(canvas, cxl, cy, ballD * (1f + 0.18f * mid), accentUi, overall);
         }
-        return accentUi;
+        if (wr > ballD * 1.6f) {
+            drawOneIsland(canvas, ctl.state, overall, wr * sq, cxr);
+        } else {
+            drawSatelliteDot(canvas, cxr, cy, ballD * (1f + 0.18f * mid), accentUi, overall);
+        }
     }
 
     private void drawSatelliteDot(Canvas c, float cx, float cy, float d, int color, float a) {
@@ -1079,6 +1083,25 @@ public class IslandView extends View implements IslandController.Host {
             else drawCollapsed(canvas, s, a);
             canvas.restoreToCount(save);
         }
+        // 展开卡片时，第二岛小球顺滑吸附进卡片内；收起时再脱离回左侧槽位
+        if (expanded && ctl.secondaryState != IslandController.ST_NONE) drawDualAbsorb(canvas);
+    }
+
+    /** 小球被展开卡片吸附 / 脱离的连续动画 */
+    private void drawDualAbsorb(Canvas c) {
+        float v = clamp01((float) eng.dualAbsorbS.position);
+        if (v <= 0.005f) return;
+        float ballD = Math.min(curH, idleH());
+        float fullW = Math.max(idleW(), curW);
+        float cxl = centerXFor(ballD + dp(8) + fullW) - (ballD + dp(8) + fullW) / 2f + ballD / 2f;
+        float x0 = cxl;
+        float x1 = pillCx - curW / 2f + dp(18);
+        float y0 = pillTop + curH / 2f;
+        float y1 = pillTop + dp(26);
+        float x = x0 + (x1 - x0) * v;
+        float y = y0 + (y1 - y0) * v;
+        float d = ballD * (1f - 0.55f * v);
+        drawSatelliteDot(c, x, y, d, accentUi, clamp01((float) eng.aS.position) * (1f - v));
     }
 
     /** 毛玻璃质感：上半部柔和高光 + 内圈渐变描边，让半透明面板有磨砂玻璃的边缘感 */
@@ -1335,8 +1358,8 @@ public class IslandView extends View implements IslandController.Host {
                     ? (float) (0.45 + 0.55 * Math.abs(Math.sin(tt * 5.4 + i * 1.35)))
                     : 0.18f;
             float bh = dp(4.5f * hs) + dp(11 * hs) * f;
-            p.setColor(colText);
-            p.setAlpha((int) (215 * a));
+            p.setColor(rhythmColor(i % 3));
+            p.setAlpha((int) (225 * a));
             float bx = ex - (n - i) * (bw + gap);
             c.drawRoundRect(bx, cy - bh / 2f, bx + bw, cy + bh / 2f, bw / 2f, bw / 2f, p);
         }
@@ -2158,14 +2181,59 @@ public class IslandView extends View implements IslandController.Host {
         }
     }
 
+    /** 从专辑封面提取主色并与主题强调色融合（带缓存，避免逐帧采样） */
+    private Bitmap artTintBm;
+    private int artTintVal = 0;
+    private int blendColor(int c1, int c2, float t) {
+        int r = (int) (Color.red(c1) * (1 - t) + Color.red(c2) * t);
+        int g = (int) (Color.green(c1) * (1 - t) + Color.green(c2) * t);
+        int b = (int) (Color.blue(c1) * (1 - t) + Color.blue(c2) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+    private int artTint() {
+        Bitmap bm = ctl.albumArt != null ? ctl.albumArt : baseCover();
+        if (bm == null || bm.isRecycled()) return accentUi;
+        if (bm == artTintBm && artTintVal != 0) return artTintVal;
+        artTintBm = bm;
+        try {
+            int w = bm.getWidth(), h = bm.getHeight();
+            int step = Math.max(1, Math.min(w, h) / 16);
+            long r = 0, g = 0, b = 0, n = 0;
+            for (int y = 0; y < h; y += step) {
+                for (int x = 0; x < w; x += step) {
+                    int c = bm.getPixel(x, y);
+                    int cr = Color.red(c), cg = Color.green(c), cb = Color.blue(c);
+                    int mx = Math.max(cr, Math.max(cg, cb)), mn = Math.min(cr, Math.min(cg, cb));
+                    if (mx - mn < 24) continue;   // 跳过灰白像素，取有色彩的部分
+                    r += cr; g += cg; b += cb; n++;
+                }
+            }
+            if (n > 0) {
+                int avg = 0xFF000000 | ((int) (r / n) << 16) | ((int) (g / n) << 8) | (int) (b / n);
+                artTintVal = blendColor(avg, accentUi, 0.25f);
+                return artTintVal;
+            }
+        } catch (Throwable ignored) {}
+        artTintVal = accentUi;
+        return artTintVal;
+    }
+    /** 律动条配色：封面取色为主，与主题强调色协调，每根条略有明暗变化 */
+    private int rhythmColor(int i) {
+        int base = artTint();
+        if (theme == SettingsStore.THEME_LIGHT) base = blendColor(base, 0xFF000000, 0.28f);
+        if (i == 1) return blendColor(base, 0xFFFFFFFF, 0.22f);
+        if (i == 2) return blendColor(base, accentUi, 0.40f);
+        return base;
+    }
+
     /** 小律动条 */
     private void drawBars(Canvas c, float right, float cy, float a) {
         double t = frameClock / 1000.0;
         for (int i = 0; i < 3; i++) {
             float f = (float) (0.35 + 0.65 * Math.abs(Math.sin(t * 5.2 + i * 1.1)));
             float bh = dp(3) + dp(9) * f;
-            p.setColor(colText);
-            p.setAlpha((int) (190 * a));
+            p.setColor(rhythmColor(i));
+            p.setAlpha((int) (225 * a));
             float bx = right - (2 - i) * dp(5);
             c.drawRoundRect(bx - dp(1.2f), cy - bh / 2f, bx + dp(1.2f), cy + bh / 2f, dp(1.2f), dp(1.2f), p);
         }
@@ -2665,9 +2733,10 @@ public class IslandView extends View implements IslandController.Host {
                 dotTap = false;
                 pressedAny = false;
                 if (!expanded && ctl.secondaryState != IslandController.ST_NONE) {
-                    float dotX = dualLeftCx;
+                    float p = clamp01((float) eng.dualSwapS.position);
+                    float dotX = p < 0.5f ? dualLeftCx : dualRightCx;
                     if (Math.abs(x - dotX) < dualDotD * 0.8f
-                            && Math.abs(y - (pillTop + idleH() / 2f)) < dualDotD * 0.9f) {
+                            && Math.abs(y - (pillTop + curH / 2f)) < dualDotD * 0.9f) {
                         dotTap = true;
                         return true;
                     }

@@ -27,7 +27,10 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.EditText;
 import android.widget.HorizontalScrollView;
+import android.widget.ListView;
+import android.widget.ArrayAdapter;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -761,20 +764,41 @@ public class MainActivity extends Activity {
             note(appCard, fmode == SettingsStore.FILTER_WHITELIST
                     ? "白名单模式：只有下面勾选的应用里才显示胶囊，其余应用全部隐藏。"
                     : "黑名单模式：下面勾选的应用里不显示胶囊，其余应用正常显示。");
-            List<String[]> apps = loadApps();
-            for (final String[] app : apps) {
-                final String pkg = app[0];
-                boolean checked = st.inFilterSet(pkg);
-                View sw = switchWith(checked, new IslandSwitch.OnChange() {
-                    @Override public void onChanged(boolean v) {
-                        st.setFilterPkg(pkg, v);
-                        IslandAccessibilityService.refreshVisibility();
-                        IslandController.get().notifyChanged();
+            final List<String[]> apps = loadApps();
+            final EditText search = new EditText(this);
+            search.setHint(Loc.t(this, "搜索应用名称或包名…"));
+            search.setTextSize(13.5f);
+            search.setSingleLine(true);
+            search.setPadding(dp(16), dp(10), dp(16), dp(10));
+            appCard.addView(search);
+            final LinearLayout appRows = new LinearLayout(this);
+            appRows.setOrientation(LinearLayout.VERTICAL);
+            appCard.addView(appRows);
+            android.text.TextWatcher watcher = new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence a, int b, int c, int d) {}
+                @Override public void afterTextChanged(android.text.Editable a) {}
+                @Override public void onTextChanged(CharSequence q, int b, int c, int d) {
+                    appRows.removeAllViews();
+                    String needle = q == null ? "" : q.toString().toLowerCase(java.util.Locale.ROOT);
+                    for (final String[] app : apps) {
+                        String pkg = app[0];
+                        if (!needle.isEmpty() && !pkg.toLowerCase(java.util.Locale.ROOT).contains(needle)
+                                && !app[1].toLowerCase(java.util.Locale.ROOT).contains(needle)) continue;
+                        boolean checked = st.inFilterSet(pkg);
+                        View sw = switchWith(checked, new IslandSwitch.OnChange() {
+                            @Override public void onChanged(boolean v) {
+                                st.setFilterPkg(pkg, v);
+                                IslandAccessibilityService.refreshVisibility();
+                                IslandController.get().notifyChanged();
+                            }
+                        });
+                        addRow(appRows, app[1], pkg, sw, null);
                     }
-                });
-                addRow(appCard, app[1], pkg, sw, null);
-            }
-            note(appCard, Loc.fmt(this, "共 %d 个可启动应用。修改后立即生效，无需重启无障碍服务。", apps.size()));
+                }
+            };
+            search.addTextChangedListener(watcher);
+            watcher.onTextChanged("", 0, 0, 0);
+            note(appCard, Loc.fmt(this, "共 %d 个可启动应用。可按名称或包名搜索，修改后立即生效，无需重启无障碍服务。", apps.size()));
         } else {
             note(appCard, "选择「仅白名单应用显示」或「黑名单应用不显示」后，这里会列出可启动的应用供勾选。默认已把 XNotes 手写笔记加入不显示名单，避免其顶部工具栏与胶囊重叠。");
         }
@@ -1432,6 +1456,67 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** 通用可搜索应用选择对话框：按应用名称或包名即时过滤 */
+    private interface AppChosen { void onChosen(String pkg, String label); }
+    private static final class AppListAdapter extends ArrayAdapter<String> {
+        final List<String[]> all = new ArrayList<>();
+        final List<String[]> shown = new ArrayList<>();
+        AppListAdapter(android.content.Context c, List<String[]> apps) {
+            super(c, android.R.layout.simple_list_item_1, new ArrayList<String>());
+            all.addAll(apps);
+            shown.addAll(apps);
+            refresh("");
+        }
+        void refresh(String q) {
+            String needle = q == null ? "" : q.toLowerCase(java.util.Locale.ROOT);
+            shown.clear();
+            for (String[] a : all) {
+                if (needle.isEmpty()
+                        || a[0].toLowerCase(java.util.Locale.ROOT).contains(needle)
+                        || a[1].toLowerCase(java.util.Locale.ROOT).contains(needle)) shown.add(a);
+            }
+            clear();
+            for (String[] a : shown) add(a[1]);
+            notifyDataSetChanged();
+        }
+    }
+    private void showSearchableAppDialog(String title, final List<String[]> apps, final AppChosen cb) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(8), dp(16), dp(4));
+        final EditText search = new EditText(this);
+        search.setHint(Loc.t(this, "搜索应用名称或包名…"));
+        search.setTextSize(14f);
+        search.setSingleLine(true);
+        box.addView(search);
+        final AppListAdapter adapter = new AppListAdapter(this, apps);
+        final ListView list = new ListView(this);
+        list.setAdapter(adapter);
+        box.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, title))
+                .setView(box)
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .create();
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence a, int b, int c, int d) {}
+            @Override public void afterTextChanged(android.text.Editable a) {}
+            @Override public void onTextChanged(CharSequence q, int b, int c, int d) {
+                adapter.refresh(q == null ? "" : q.toString());
+            }
+        });
+        list.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(android.widget.AdapterView<?> parent, View v,
+                                              int pos, long id) {
+                String[] chosen = adapter.shown.get(pos);
+                dialog.dismiss();
+                cb.onChosen(chosen[0], chosen[1]);
+            }
+        });
+        dialog.show();
+    }
+
     private void addNotifPriorityApp() {
         final List<String[]> apps = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
@@ -1441,23 +1526,16 @@ public class MainActivity extends Activity {
         for (String[] a : st.notifAppList()) {
             if (seen.add(a[0])) apps.add(a);
         }
-        String[] labels = new String[apps.size()];
-        for (int i = 0; i < apps.size(); i++) labels[i] = apps.get(i)[1];
-        new AlertDialog.Builder(this)
-                .setTitle(Loc.t(this, "添加应用…"))
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
-                        List<String> list = st.notifPriority();
-                        String pkg = apps.get(which)[0];
-                        if (list.contains(pkg)) { toast("已在名单中"); return; }
-                        list.add(pkg);
-                        st.setNotifPriority(list);
-                        toast("已更新通知优先级");
-                        recreate();
-                    }
-                })
-                .setNegativeButton(Loc.t(this, "取消"), null)
-                .show();
+        showSearchableAppDialog("添加应用…", apps, new AppChosen() {
+            @Override public void onChosen(String pkg, String label) {
+                List<String> list = st.notifPriority();
+                if (list.contains(pkg)) { toast("已在名单中"); return; }
+                list.add(pkg);
+                st.setNotifPriority(list);
+                toast("已更新通知优先级");
+                recreate();
+            }
+        });
     }
 
     // ================= 分应用外观 =================
@@ -1471,21 +1549,16 @@ public class MainActivity extends Activity {
 
     private void pickAppForLook() {
         final List<String[]> apps = loadApps();
-        String[] labels = new String[apps.size()];
-        for (int i = 0; i < apps.size(); i++) {
-            String pkg = apps.get(i)[0];
-            boolean custom = st.appThemeOverride(pkg) >= 0 || st.appAccentOverride(pkg) != 0;
-            labels[i] = apps.get(i)[1] + (custom ? "  ·  " + Loc.t(this, "已自定义") : "");
+        final List<String[]> labeled = new ArrayList<>();
+        for (String[] a : apps) {
+            boolean custom = st.appThemeOverride(a[0]) >= 0 || st.appAccentOverride(a[0]) != 0;
+            labeled.add(new String[]{a[0], a[1] + (custom ? "  ·  " + Loc.t(this, "已自定义") : "")});
         }
-        new AlertDialog.Builder(this)
-                .setTitle(Loc.t(this, "选择应用"))
-                .setItems(labels, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int which) {
-                        showAppLookDialog(apps.get(which)[0], apps.get(which)[1]);
-                    }
-                })
-                .setNegativeButton(Loc.t(this, "取消"), null)
-                .show();
+        showSearchableAppDialog("选择应用", labeled, new AppChosen() {
+            @Override public void onChosen(String pkg, String label) {
+                showAppLookDialog(pkg, pkgLabel(pkg));
+            }
+        });
     }
 
     private void showAppLookDialog(final String pkg, final String label) {
