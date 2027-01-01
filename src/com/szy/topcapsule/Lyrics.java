@@ -40,6 +40,8 @@ public class Lyrics {
     /** 当前歌曲的歌词（null = 无） */
     public static volatile String[] lines = null;
     public static volatile long[] times = null;
+    /** 逐字高亮时间戳：与 lines 平行，每行每个字符的开始时间（ms） */
+    public static volatile long[][] wordTimes = null;
     /** 当前歌曲标识，用于判断是否需要重新拉取 */
     public static volatile String key = null;
     /** 0=空闲 1=匹配中 2=已拿到 3=确认没有 */
@@ -47,6 +49,9 @@ public class Lyrics {
 
     private static final Handler h = new Handler(Looper.getMainLooper());
     private static final Pattern TIME = Pattern.compile("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]");
+    /** 增强歌词逐字标签：<mm:ss.xx,mm:ss.yy>字 */
+    private static final Pattern WORD = Pattern.compile(
+            "<(\\d{1,3}):(\\d{1,2})[.:](\\d{1,3})\\s*,\\s*(\\d{1,3}):(\\d{1,2})[.:](\\d{1,3})>");
 
     private static Context app;
     private static SettingsStore prefs;
@@ -93,6 +98,7 @@ public class Lyrics {
             key = k;
             lines = hit.lines;
             times = hit.times;
+            wordTimes = hit.words;
             status = 2;
             IslandController.get().notifyChanged();
             return;
@@ -141,6 +147,7 @@ public class Lyrics {
         key = null;
         lines = null;
         times = null;
+        wordTimes = null;
         status = 0;
         failKey = null;
         failAt = 0;
@@ -174,6 +181,7 @@ public class Lyrics {
         key = "\u0000demo";
         lines = ls;
         times = tm;
+        wordTimes = synthesizeWords(ls, tm);
         status = 2;
         failKey = null;
         failAt = 0;
@@ -186,17 +194,17 @@ public class Lyrics {
                 String lrc = readCache(k);
                 if (lrc == null && prefs.onlineLyrics()) lrc = fetch(k, title, artist, album, durationMs);
                 if (lrc == null) {
-                    publish(k, null, null);
+                    publish(k, null, null, null);
                     scheduleRetry(k, title, artist, album, durationMs);
                     return;
                 }
                 final Parsed p = parse(lrc, durationMs);
                 if (p == null || p.lines.length == 0) {
-                    publish(k, null, null);
+                    publish(k, null, null, null);
                     scheduleRetry(k, title, artist, album, durationMs);
                     return;
                 }
-                publish(k, p.lines, p.times);
+                publish(k, p.lines, p.times, p.words);
             }
         }, "lyrics").start();
     }
@@ -215,12 +223,14 @@ public class Lyrics {
         }, 45000);
     }
 
-    private static void publish(final String k, final String[] ls, final long[] ts) {
+    private static void publish(final String k, final String[] ls, final long[] ts,
+                                final long[][] wts) {
         // 先写状态字段（volatile），再通知重绘：即使主线程一时间忙，
         // 下一帧绘制也能直接拿到歌词，不会出现「已经拿到却还显示暂无歌词」。
         if (!k.equals(key)) return;
         lines = ls;
         times = ts;
+        wordTimes = wts != null ? wts : synthesizeWords(ls, ts);
         if (ls == null) {
             status = 3;
             // 关键：不清 key。清了的话播放器下一次状态回调会重新走一遍
@@ -465,11 +475,13 @@ public class Lyrics {
     public static class Parsed {
         public String[] lines;
         public long[] times;
+        public long[][] words;
     }
 
     public static Parsed parse(String raw, long durationMs) {
         List<long[]> ts = new ArrayList<>();
         List<String> tx = new ArrayList<>();
+        List<long[]> wordsByLine = new ArrayList<>();
         String[] rows = raw.replace("\r", "").split("\n");
         for (String row : rows) {
             if (row == null) continue;
@@ -485,8 +497,10 @@ public class Lyrics {
             if (lastEnd < 0) continue;         // 没有时间标签 → 认为是纯文本歌词，走下面兜底
             String text = line.substring(lastEnd).trim();
             if (text.isEmpty()) continue;
+            String[] out = stripWordTags(text);
             ts.add(new long[]{t});
-            tx.add(text);
+            tx.add(out[0]);
+            wordsByLine.add(out[1] == null ? null : parseWordTimes(out[1], out[0].length()));
         }
 
         if (tx.size() >= 2 && ts.size() == tx.size()) {
@@ -499,13 +513,17 @@ public class Lyrics {
             });
             String[] ls = new String[idx.size()];
             long[] tm = new long[idx.size()];
+            long[][] wt = new long[idx.size()][];
             for (int i = 0; i < idx.size(); i++) {
-                ls[i] = tx.get(idx.get(i));
-                tm[i] = ts.get(idx.get(i))[0];
+                int src = idx.get(i);
+                ls[i] = tx.get(src);
+                tm[i] = ts.get(src)[0];
+                wt[i] = wordsByLine.get(src);
             }
             Parsed p = new Parsed();
             p.lines = ls;
             p.times = tm;
+            p.words = fillMissingWords(ls, tm, wt);
             return p;
         }
 
@@ -525,7 +543,81 @@ public class Lyrics {
         Parsed p = new Parsed();
         p.lines = ls;
         p.times = tm;
+        p.words = synthesizeWords(ls, tm);
         return p;
+    }
+
+    /** 去掉行内 <start,end> 逐字标签，返回 [纯文本, 逐字标签串] */
+    private static String[] stripWordTags(String s) {
+        Matcher m = WORD.matcher(s);
+        StringBuilder plain = new StringBuilder();
+        StringBuilder tags = new StringBuilder();
+        int last = 0;
+        while (m.find()) {
+            plain.append(s, last, m.start());
+            tags.append(s, m.start(), m.end());
+            last = m.end();
+        }
+        plain.append(s, last, s.length());
+        return new String[]{plain.toString().trim(), tags.length() > 0 ? tags.toString() : null};
+    }
+
+    /** 把增强歌词标签里的起始时间对齐到每个字符 */
+    private static long[] parseWordTimes(String tagText, int len) {
+        long[] wt = new long[len];
+        Matcher m = WORD.matcher(tagText);
+        int ci = 0;
+        long last = 0;
+        while (m.find()) {
+            long st = wordMs(m.group(1), m.group(2), m.group(3));
+            while (ci < len && Character.isWhitespace(tagText.charAt(Math.min(tagText.length() - 1, ci)))) ci++;
+            if (ci >= len) break;
+            // 一个标签可能覆盖多个字符（连续相同时间的字共享一个起始时间）
+            int end = tagText.indexOf('<', m.end());
+            int cnt = Math.max(1, (end < 0 ? tagText.length() : end) - m.end());
+            for (int k = 0; k < cnt && ci < len; k++, ci++) wt[ci] = st;
+            last = st;
+        }
+        while (ci < len) wt[ci++] = last;
+        return wt;
+    }
+
+    private static long wordMs(String a, String b, String c) {
+        try {
+            long min = Long.parseLong(a), sec = Long.parseLong(b);
+            long ms = c.length() == 1 ? Long.parseLong(c) * 100
+                    : c.length() == 2 ? Long.parseLong(c) * 10 : Long.parseLong(c);
+            return min * 60000 + sec * 1000 + ms;
+        } catch (Throwable t) { return 0; }
+    }
+
+    /** 没有真实逐字时间戳时，按行时长为每字分配起始时间，仍有逐字高亮动效 */
+    private static long[][] synthesizeWords(String[] ls, long[] tm) {
+        if (ls == null || tm == null) return null;
+        long[][] out = new long[ls.length][];
+        for (int i = 0; i < ls.length; i++) {
+            String line = ls[i] == null ? "" : ls[i];
+            int n = line.length();
+            long[] w = new long[n];
+            long t0 = tm[i];
+            long t1 = i + 1 < tm.length ? tm[i + 1] : t0 + 4000L;
+            long span = Math.max(600L, Math.min(12000L, t1 - t0));
+            for (int j = 0; j < n; j++) {
+                w[j] = t0 + (long) (span * (j / (double) Math.max(1, n)));
+            }
+            out[i] = w;
+        }
+        return out;
+    }
+
+    private static long[][] fillMissingWords(String[] ls, long[] tm, long[][] src) {
+        long[][] out = synthesizeWords(ls, tm);
+        if (src != null) {
+            for (int i = 0; i < src.length && i < out.length; i++) {
+                if (src[i] != null && src[i].length == out[i].length) out[i] = src[i];
+            }
+        }
+        return out;
     }
 
     private static long toMs(Matcher m) {

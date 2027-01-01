@@ -2,5 +2,8 @@
 <resources>
     <string name="app_name">TopCapsule</string>
     <string name="service_notif_label">TopCapsule · Notifications &amp; Media</string>
+    <string name="keepalive_channel">Background keep-alive</string>
+    <string name="keepalive_title">TopCapsule is running in the background</string>
+    <string name="keepalive_text">Low-priority notification keeps the process alive; no screen content is read</string>
     <string name="accessibility_desc">TopCapsule uses an accessibility overlay to draw a small capsule near the status bar. This service is only used to draw the overlay and detect the foreground app package; it does not read screen content and collects no data.</string>
 </resources>

@@ -2,6 +2,7 @@ package com.szy.topcapsule;
 
 import android.app.Notification;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -484,7 +485,9 @@ public class IslandView extends View implements IslandController.Host {
                     int lvl = ctl.batteryLevel;
                     String lbl = tr(ctl.fastCharge ? "快速充电" : "正在充电")
                             + (lvl >= 0 ? " " + lvl + "%" : "");
-                    tw = Math.max(tw, fitWidth(lbl, 12.5f, 14 + 7 + 16, 120, 240) * hs);
+                    String extra = batteryCompact();
+                    if (!extra.isEmpty()) lbl += " · " + extra;
+                    tw = Math.max(tw, fitWidth(lbl, 12.5f, 14 + 7 + 16, 120, 260) * hs);
                     th = Math.max(th, dp(38) * hs);
                     break;
                 }
@@ -1036,6 +1039,8 @@ public class IslandView extends View implements IslandController.Host {
                 int lvl = ctl.batteryLevel;
                 String lbl = tr(ctl.fastCharge ? "快速充电" : "正在充电")
                         + (lvl >= 0 ? " " + lvl + "%" : "");
+                String extra = batteryCompact();
+                if (!extra.isEmpty()) lbl += " · " + extra;
                 drawIconText(c, ICON_BOLT, lbl, pillCx, cy, 12.5f * hs, 0xFF32D74B, colText, a, hs);
                 break;
             }
@@ -1075,21 +1080,12 @@ public class IslandView extends View implements IslandController.Host {
         }
     }
 
-    /** 收起态音乐：应用图标（如网易云 / 音理音理） + 歌名 + 律动条 */
+    /** 收起态音乐：专辑封面 + 歌名 + 律动条（收起态不显示任何应用图标） */
     private void drawMusicMini(Canvas c, float left, float right, float cy, float a, float hs) {
-        float d = Math.min(curH - dp(10 * hs), dp(24 * hs));
+        float d = Math.min(curH - dp(10 * hs), dp(26 * hs));
         float ax = left + dp(8 * hs);
         RectF iconR = new RectF(ax, cy - d / 2f, ax + d, cy + d / 2f);
-        Bitmap ic = appIcon();
-        if (ic != null) {
-            drawBitmapCropped(c, ic, iconR, dp(6.5f * hs), a);
-        } else {
-            p.setColor(colText);
-            p.setAlpha((int) (60 * a));
-            c.drawRoundRect(iconR, dp(6.5f * hs), dp(6.5f * hs), p);
-            p.setAlpha(255);
-            drawNoteIcon(c, iconR.centerX(), iconR.centerY(), d * 0.30f, colText, a);
-        }
+        drawArt(c, iconR, dp(7f * hs), a);
 
         float barsW = dp(26 * hs);
         float tLeft = iconR.right + dp(8 * hs);
@@ -1130,25 +1126,43 @@ public class IslandView extends View implements IslandController.Host {
         text(c, title, x0 + iw, cy, sp, colText, true, Paint.Align.LEFT, a, tw + dp(2));
     }
 
-    /** 媒体来源应用图标（懒加载并按包名缓存） */
+    /**
+     * 取当前启用的启动器图标：先 resolveActivity 再 loadIcon，
+     * 因此像音理音理这类通过 activity-alias 切换自定义图标的应用，能拿到用户当前选中的那一枚，
+     * 而不是写死在 AndroidManifest 里的默认图标；按「包名 + 当前 Activity 组件名」缓存。
+     */
     private Bitmap appIcon() {
         String pkg = ctl.mediaPkg;
         if (pkg == null || pkg.isEmpty()) return null;
-        if (pkg.equals(appIconPkg)) return appIconBmp;
-        appIconPkg = pkg;
         try {
-            android.graphics.drawable.Drawable dw =
-                    getContext().getPackageManager().getApplicationIcon(pkg);
-            int sz = Math.max(24, (int) dp(72));
+            android.content.pm.PackageManager pm = getContext().getPackageManager();
+            Intent main = new Intent(Intent.ACTION_MAIN)
+                    .addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg);
+            android.content.pm.ResolveInfo ri = pm.resolveActivity(main, 0);
+            String key = pkg + "|" + (ri != null ? ri.activityInfo.name : "default");
+            if (key.equals(appIconPkg) && appIconBmp != null && !appIconBmp.isRecycled()) return appIconBmp;
+            android.graphics.drawable.Drawable dw = ri != null
+                    ? ri.loadIcon(pm) : pm.getApplicationIcon(pkg);
+            int sz = Math.max(24, (int) dp(96));
             Bitmap b = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(b);
             dw.setBounds(0, 0, sz, sz);
             dw.draw(cv);
+            appIconPkg = key;
             appIconBmp = b;
+            return b;
         } catch (Throwable t) {
-            appIconBmp = null;
+            return null;
         }
-        return appIconBmp;
+    }
+
+    /** Battery Monitor 详情里取一个简短读数（温度 / 电压 / 电流）附在充电胶囊上 */
+    private String batteryCompact() {
+        if (!st.batteryMonitorEnabled() || ctl.batteryExtra == null || ctl.batteryExtra.isEmpty()) return "";
+        for (String part : ctl.batteryExtra.split(" · ")) {
+            if (!part.endsWith("%")) return part;
+        }
+        return "";
     }
 
     /** 图标 + 文字整组居中 */
@@ -1326,6 +1340,10 @@ public class IslandView extends View implements IslandController.Host {
                 text(c, lvl + "%", cxm, cym, 24f, colText, true, Paint.Align.CENTER, a, rr * 2);
                 text(c, tr(ctl.fastCharge ? "快速充电中" : "正在充电"), cxm, top + dp(152), 12f,
                         colSub, false, Paint.Align.CENTER, a, w - 2 * pad);
+                if (st.batteryMonitorEnabled() && ctl.batteryExtra != null && !ctl.batteryExtra.isEmpty()) {
+                    text(c, ctl.batteryExtra, cxm, top + dp(170), 10.5f,
+                            colSub, false, Paint.Align.CENTER, a, w - 2 * pad);
+                }
                 break;
             }
             case IslandController.ST_VOLUME: {
@@ -1437,18 +1455,10 @@ public class IslandView extends View implements IslandController.Host {
             drawMusicBackdrop(c, left, top, w, h, a);
         }
 
-        // 顶部：收起箭头 + 播放器应用图标 + 应用名 + 律动条（对标通知栏原生媒体样式）
+        // 顶部：收起箭头 + 应用名 + 律动条
         drawChevron(c, left + pad + dp(5), top + dp(27), dp(7f), colText, a * 0.7f);
-        Bitmap appIc = appIcon();
-        if (appIc != null) {
-            float isz = dp(17);
-            RectF ir = new RectF(left + pad + dp(18), top + dp(27) - isz / 2f,
-                    left + pad + dp(18) + isz, top + dp(27) + isz / 2f);
-            drawBitmapCropped(c, appIc, ir, dp(4.5f), a * 0.9f);
-        }
-        text(c, ctl.appLabel == null ? tr("正在播放") : ctl.appLabel,
-                left + pad + (appIc != null ? dp(40) : dp(20)), top + dp(27),
-                9.5f, colText, false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(74));
+        text(c, ctl.appLabel == null ? tr("正在播放") : ctl.appLabel, left + pad + dp(20), top + dp(27),
+                9.5f, colText, false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(56));
         if (ctl.playing) drawBars(c, left + w - pad - dp(6), top + dp(27), a);
 
         Btn close = mkBtn(left + pad - dp(6), top + dp(12), dp(64), dp(30), "", 0,
@@ -1456,10 +1466,28 @@ public class IslandView extends View implements IslandController.Host {
         close.style = 4;
         btns.add(close);
 
-        // 封面（略缩小，给歌词留出更舒展的呼吸空间）
-        float art = dp(72);
-        RectF artR = new RectF(left + pad, top + dp(50), left + pad + art, top + dp(50) + art);
-        drawArt(c, artR, dp(12), a);
+        // 封面（略缩小；右下角轻附当前启用的应用图标，收起态不放应用图标）
+        float art = dp(78);
+        RectF artR = new RectF(left + pad, top + dp(48), left + pad + art, top + dp(48) + art);
+        drawArt(c, artR, dp(13), a);
+        Bitmap appIc = appIcon();
+        if (appIc != null) {
+            float bs = dp(22);
+            RectF badgeR = new RectF(artR.right - bs + dp(4), artR.bottom - bs + dp(4),
+                    artR.right + dp(4), artR.bottom + dp(4));
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0xFF111116);
+            p.setAlpha((int) (255 * a));
+            c.drawRoundRect(badgeR, dp(6), dp(6), p);
+            drawBitmapCropped(c, appIc, badgeR, dp(6), a);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1f, dp(1f)));
+            p.setColor(0x66FFFFFF);
+            p.setAlpha((int) (255 * a));
+            c.drawRoundRect(badgeR, dp(6), dp(6), p);
+            p.setStyle(Paint.Style.FILL);
+            p.setAlpha(255);
+        }
 
         // 歌词（封面右侧，实时跟随播放位置连续滚动）
         float lx = artR.right + dp(12);
@@ -1678,13 +1706,31 @@ public class IslandView extends View implements IslandController.Host {
             al *= clamp01((yTop + height - y) / dp(13));                 // 底边淡出
             if (al <= 0.02f) continue;
 
-            // 清晰 → 模糊 的交叉淡入：跨句时不会突然“变糊”
-            float k = clamp01((ad - 1.02f) / 0.38f);
-            if (k < 0.995f) {
-                text(c, line, x, y, 13f, colText, false, Paint.Align.LEFT, al * (1f - k), textW);
-            }
-            if (k > 0.005f) {
-                drawBlurLine(c, line, x, y, 13f, colText, al * k, textW);
+            // 当前句：逐字高亮（真实增强歌词用字级时间戳，普通 LRC 按行时长匀速推进）
+            long[][] wt = Lyrics.wordTimes;
+            if (i == idx && ad < 0.5f && wt != null && idx < wt.length
+                    && wt[idx] != null && wt[idx].length == line.length()) {
+                int n = 0;
+                while (n < line.length() && wt[idx][n] <= pos) n++;
+                text(c, line, x, y, 13f, colSub, false, Paint.Align.LEFT, al * 0.85f, textW);
+                if (n > 0) {
+                    String prefix = line.substring(0, n);
+                    text(c, prefix, x, y, 13f, onMusic(), true, Paint.Align.LEFT, al, textW);
+                    float px = x + widthOf(prefix, 13f, true);
+                    p.setColor(accentUi);
+                    p.setAlpha((int) (170 * al));
+                    c.drawCircle(px, y + dp(8), dp(1.6f), p);
+                    p.setAlpha(255);
+                }
+            } else {
+                // 清晰 → 模糊 的交叉淡入：跨句时不会突然“变糊”
+                float k = clamp01((ad - 1.02f) / 0.38f);
+                if (k < 0.995f) {
+                    text(c, line, x, y, 13f, colText, false, Paint.Align.LEFT, al * (1f - k), textW);
+                }
+                if (k > 0.005f) {
+                    drawBlurLine(c, line, x, y, 13f, colText, al * k, textW);
+                }
             }
         }
         c.restoreToCount(save);
@@ -2294,8 +2340,8 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (!longPressFired) {
                     // 横向滑动手势优先：从左右两侧向中间＝隐藏；从中间向两侧＝唤出/展开
-                    if (!swipeActive && !dragMove && Math.abs(mdx) > dp(8)
-                            && Math.abs(mdx) > Math.abs(mdy) * 1.15f) {
+                    if (!swipeActive && !dragMove && Math.abs(mdx) > dp(16)
+                            && Math.abs(mdx) > Math.abs(mdy) * 1.35f) {
                         swipeActive = true;
                         swipeInward = isInward(downX, mdx);
                         ui.removeCallbacks(longPressRun);
@@ -2346,8 +2392,19 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (swipeActive) {
                     swipeActive = false;
+                    float mdx = x - downX, mdy = y - downY;
+                    boolean tinyTap = Math.abs(mdx) < dp(22) && Math.abs(mdy) < dp(16)
+                            && swipeAmount < 0.25f;
                     boolean fired = swipeAmount > 0.55f;
                     swipeAmount = 0f;
+                    if (tinyTap && ev.getActionMasked() == MotionEvent.ACTION_UP
+                            && !longPressFired && !shadeFired) {
+                        lastTapTime = 0;
+                        lastTapCollapsed = false;
+                        doClickAction();
+                        invalidate();
+                        return true;
+                    }
                     if (fired && ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         if (swipeInward) {

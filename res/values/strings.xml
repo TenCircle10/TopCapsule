@@ -2,5 +2,8 @@
 <resources>
     <string name="app_name">顶栏胶囊</string>
     <string name="service_notif_label">顶栏胶囊 · 通知与媒体</string>
+    <string name="keepalive_channel">后台保活</string>
+    <string name="keepalive_title">顶栏胶囊正在后台运行</string>
+    <string name="keepalive_text">低优先级常驻通知用于减少被任务清理；不读取屏幕内容</string>
     <string name="accessibility_desc">顶栏胶囊使用无障碍悬浮窗在状态栏区域绘制一枚小胶囊。本服务仅用于绘制悬浮层与识别当前前台应用包名，不读取屏幕内容，不收集任何数据。</string>
 </resources>

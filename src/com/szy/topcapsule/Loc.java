@@ -171,6 +171,15 @@ public final class Loc {
         p("分享", "Share");
         p("复制", "Copy");
         p("关闭", "Close");
+        p("后台保活通知", "Background keep-alive notification");
+        p("低优先级常驻通知 + START_STICKY，减少被任务清理", "Low-priority persistent notification + START_STICKY to reduce task cleanup");
+        p("电池优化白名单", "Battery optimization exemption");
+        p("避免锁屏或省电策略冻结胶囊服务", "Prevent Doze or power saving from freezing the capsule service");
+        p("已加入", "Exempted");
+        p("去加入", "Exempt");
+        p("已开启后台保活通知", "Background keep-alive enabled");
+        p("Battery Monitor 数据", "Battery Monitor readings");
+        p("读取常驻通知中的温度/电压/电流", "Read temperature / voltage / current from its persistent notification");
         p("概览", "Overview");
         p("分应用", "Per-app");
         p("手势", "Gestures");

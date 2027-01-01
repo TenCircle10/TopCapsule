@@ -52,6 +52,7 @@ public class IslandAccessibilityService extends AccessibilityService implements 
     protected void onServiceConnected() {
         super.onServiceConnected();
         sInstance = this;
+        try { IslandKeepAliveService.start(this); } catch (Throwable ignored) {}
         try {
             st = new SettingsStore(this);
             IslandActions.init(this);

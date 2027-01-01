@@ -73,6 +73,8 @@ public class IslandController {
     public volatile int batteryLevel = -1;
     public volatile boolean charging = false;
     public volatile boolean fastCharge = false;
+    /** 由 Battery Monitor 通知解析出的电量详情（温度/电压/电流等） */
+    public volatile String batteryExtra = null;
     /** 刚插上电源的时刻：只有这一刻才自动弹开充电卡，之后保持折叠小胶囊 */
     public volatile long chargePeekAt = 0L;
 

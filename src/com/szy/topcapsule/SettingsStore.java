@@ -88,6 +88,8 @@ public class SettingsStore {
     /** 空闲胶囊与快捷面板用「底层封面」作背景 */
     public boolean idleCover()         { return sp.getBoolean("idle_cover", true); }
     public boolean hapticsEnabled()    { return sp.getBoolean("haptics", true); }
+    /** 是否解析 Battery Monitor 常驻通知，把温度/电压/电流显示到电池胶囊 */
+    public boolean batteryMonitorEnabled() { return sp.getBoolean("bm_battery", true); }
     public boolean landscapeHide()     { return sp.getBoolean("landscape_hide", false); }
 
     /** 歌词（离线缓存 + 在线拉取） */

@@ -31,6 +31,7 @@ public class IslandNotificationListener extends NotificationListenerService {
     public void onListenerConnected() {
         super.onListenerConnected();
         sInstance = this;
+        try { IslandKeepAliveService.start(this); } catch (Throwable ignored) {}
         try {
             MediaBridge.attach(this);
         } catch (Throwable t) {
@@ -145,6 +146,12 @@ public class IslandNotificationListener extends NotificationListenerService {
             if (MediaBridge.handleMediaNotification(sbn)) return;
         } catch (Throwable ignored) {}
 
+        // Battery Monitor 常驻通知：不弹胶囊，而是解析其读数供电池胶囊显示
+        if ("codes.swistak.batterymonitor".equals(pkg)) {
+            applyBatteryMonitor(sbn, new SettingsStore(this));
+            return;
+        }
+
         SettingsStore st = new SettingsStore(this);
         if (!st.notifEnabled()) return;
 
@@ -213,6 +220,63 @@ public class IslandNotificationListener extends NotificationListenerService {
             }
         }
         present(p, st);
+    }
+
+    // ================= Battery Monitor 适配 =================
+
+    private static final java.util.regex.Pattern BM_PCT = java.util.regex.Pattern.compile("(\\d{1,3})\\s*%");
+    private static final java.util.regex.Pattern BM_TEMP = java.util.regex.Pattern.compile("(-?\\d+(?:\\.\\d+)?)\\s*°?C");
+    private static final java.util.regex.Pattern BM_VOLT = java.util.regex.Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*V\\b");
+    private static final java.util.regex.Pattern BM_CURR = java.util.regex.Pattern.compile("([+-]?\\d+(?:\\.\\d+)?)\\s*(mA|A)\\b");
+
+    /** 从 Battery Monitor 的常驻通知文本中提取电量/温度/电压/电流，供电池胶囊显示 */
+    private void applyBatteryMonitor(StatusBarNotification sbn, SettingsStore st) {
+        if (!st.batteryMonitorEnabled()) return;
+        Notification n = sbn.getNotification();
+        if (n == null) return;
+        StringBuilder sb = new StringBuilder();
+        if (n.extras != null) {
+            String[] keys = {
+                    Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG,
+                    Notification.EXTRA_TEXT, Notification.EXTRA_BIG_TEXT,
+                    Notification.EXTRA_SUB_TEXT, Notification.EXTRA_INFO_TEXT
+            };
+            for (String k : keys) {
+                CharSequence cs = n.extras.getCharSequence(k);
+                if (cs != null && cs.length() > 0) sb.append(cs).append(' ');
+            }
+        }
+        if (sb.length() == 0) return;
+        String txt = sb.toString();
+        List<String> parts = new ArrayList<>();
+        java.util.regex.Matcher pm = BM_PCT.matcher(txt);
+        if (pm.find()) {
+            try {
+                int lv = Integer.parseInt(pm.group(1));
+                if (lv >= 0 && lv <= 100) {
+                    IslandController.get().batteryLevel = lv;
+                    parts.add(lv + "%");
+                }
+            } catch (Throwable ignored) {}
+        }
+        java.util.regex.Matcher tm = BM_TEMP.matcher(txt);
+        if (tm.find()) {
+            try { parts.add(Math.round(Double.parseDouble(tm.group(1))) + "°C"); } catch (Throwable ignored) {}
+        }
+        java.util.regex.Matcher vm = BM_VOLT.matcher(txt);
+        if (vm.find()) parts.add(vm.group(1) + "V");
+        java.util.regex.Matcher cm = BM_CURR.matcher(txt);
+        if (cm.find()) parts.add(cm.group(1) + cm.group(2));
+        if (parts.isEmpty()) return;
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < parts.size() && i < 3; i++) {
+            if (out.length() > 0) out.append(" · ");
+            out.append(parts.get(i));
+        }
+        IslandController ctl = IslandController.get();
+        String old = ctl.batteryExtra;
+        ctl.batteryExtra = out.toString();
+        if (!out.toString().equals(old)) ctl.notifyChanged();
     }
 
     // ================= 图标 =================

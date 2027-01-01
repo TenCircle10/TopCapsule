@@ -7,13 +7,18 @@ import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -69,6 +74,7 @@ public class MainActivity extends Activity {
             "纯黑", "深空灰", "石板蓝", "午夜紫", "纯白", "米白", "浅灰", "主题蓝"
     };
     private static final int REQ_EXPORT = 2001, REQ_IMPORT = 2002;
+    private static final int REQ_NOTIF_PERM = 3001, REQ_BATTERY_OPT = 3002;
 
     private final DeviceProfile profile = new DeviceProfile(this);
     private TextView statusLine;
@@ -80,6 +86,8 @@ public class MainActivity extends Activity {
     private TextView[] chips;
     private TextView[] accentChips;
     private TextView writeChip;
+    private TextView fgsChip;
+    private TextView batteryChip;
     private SettingsStore st;
     private String pendingExportJson;
     /** 顶部常驻分类跳转栏：避免设置页过长、找不到底部选项 */
@@ -456,6 +464,35 @@ public class MainActivity extends Activity {
                 } });
 
         // ---------- 外观 ----------
+        boolean canPost = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+        fgsChip = stateChip(canPost);
+        addRow(perm, "后台保活通知", "低优先级常驻通知 + START_STICKY，减少被任务清理",
+                fgsChip, new View.OnClickListener() { @Override public void onClick(View v) {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF_PERM);
+                    } else {
+                        IslandKeepAliveService.start(MainActivity.this);
+                        toast("已开启后台保活通知");
+                        updateStatus();
+                    }
+                }});
+        PowerManager pm0 = (PowerManager) getSystemService(POWER_SERVICE);
+        boolean ignoreBat = pm0 != null && pm0.isIgnoringBatteryOptimizations(getPackageName());
+        batteryChip = stateChip(ignoreBat);
+        addRow(perm, "电池优化白名单", "避免锁屏或省电策略冻结胶囊服务",
+                batteryChip, new View.OnClickListener() { @Override public void onClick(View v) {
+                    try {
+                        Intent i = ignoreBatteryOptimizations()
+                                ? new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                                : new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+                        if (ignoreBatteryOptimizations()) {
+                            i.setData(Uri.parse("package:" + getPackageName()));
+                        }
+                        startActivityForResult(i, REQ_BATTERY_OPT);
+                    } catch (Throwable t) { toast("无法打开该设置页"); }
+                }});
+
         jump("外观", header(root, "外观"));
         LinearLayout look = card(root);
         preview = new IslandPreview(this);
@@ -590,25 +627,22 @@ public class MainActivity extends Activity {
         addRow(gesture, "单击胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, clickOpts[Math.min(Math.max(st.gestureClick(), 0), 3)])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        int n = (st.gestureClick() + 1) % clickOpts.length;
-                        st.putGesture("gesture_click", n);
-                        recreate();
+                        pickSingle("单击胶囊", clickOpts, Math.min(Math.max(st.gestureClick(), 0), 3),
+                                new int[]{0, 1, 2, 3}, "gesture_click");
                     }
                 });
         addRow(gesture, "双击胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, doubleOpts[Math.min(Math.max(st.gestureDouble(), 0), 2)])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        int n = (st.gestureDouble() + 1) % doubleOpts.length;
-                        st.putGesture("gesture_double", n);
-                        recreate();
+                        pickSingle("双击胶囊", doubleOpts, Math.min(Math.max(st.gestureDouble(), 0), 2),
+                                new int[]{0, 1, 2}, "gesture_double");
                     }
                 });
         addRow(gesture, "长按胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, longOpts[Math.min(Math.max(st.gestureLong(), 0), 3)])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        int n = (st.gestureLong() + 1) % longOpts.length;
-                        st.putGesture("gesture_long", n);
-                        recreate();
+                        pickSingle("长按胶囊", longOpts, Math.min(Math.max(st.gestureLong(), 0), 3),
+                                new int[]{0, 1, 2, 3}, "gesture_long");
                     }
                 });
         addRow(gesture, "快捷面板按钮", Loc.fmt(this, "当前：%s", quickButtonsLabel()),
@@ -625,10 +659,22 @@ public class MainActivity extends Activity {
         addRow(appCard, "过滤模式", Loc.fmt(this, "当前：%s", fname + fsuffix),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
-                        st.setAppFilterMode((st.appFilterMode() + 1) % 3);
-                        IslandAccessibilityService.refreshVisibility();
-                        IslandController.get().notifyChanged();
-                        recreate();
+                        final String[] labels = new String[filterNames.length];
+                        for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, filterNames[i]);
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(Loc.t(MainActivity.this, "过滤模式"))
+                                .setSingleChoiceItems(labels, Math.min(Math.max(st.appFilterMode(), 0), 2),
+                                        new DialogInterface.OnClickListener() {
+                                            @Override public void onClick(DialogInterface d, int which) {
+                                                st.setAppFilterMode(which);
+                                                d.dismiss();
+                                                IslandAccessibilityService.refreshVisibility();
+                                                IslandController.get().notifyChanged();
+                                                recreate();
+                                            }
+                                        })
+                                .setNegativeButton(Loc.t(MainActivity.this, "取消"), null)
+                                .show();
                     }
                 });
         if (fmode != SettingsStore.FILTER_OFF) {
@@ -734,6 +780,11 @@ public class MainActivity extends Activity {
         jump("更多", header(root, "功能"));
         LinearLayout feat = card(root);
         addRow(feat, "充电动画", "插电自动弹开，没音乐时常驻显示电量", iosSwitch("charging", true), null);
+        addRow(feat, "Battery Monitor 数据",
+                IslandController.get().batteryExtra == null
+                        ? Loc.t(this, "读取常驻通知中的温度/电压/电流")
+                        : Loc.fmt(this, "当前：%s", IslandController.get().batteryExtra),
+                iosSwitch("bm_battery", true), null);
         addRow(feat, "计时器", "快捷面板内置倒计时", iosSwitch("timer", true), null);
         addRow(feat, "通知提醒", "通知以胶囊形式弹出，显示真实应用图标", iosSwitch("notif", true), null);
         addRow(feat, "耳机连接提示", "插入耳机时轻提示", iosSwitch("headset", true), null);
@@ -1071,6 +1122,24 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    /** 单选对话框式设置项：点击弹出选项列表直接选择，不再循环切换 */
+    private void pickSingle(String title, String[] options, int current,
+                            final int[] values, final String key) {
+        final String[] labels = new String[options.length];
+        for (int i = 0; i < options.length; i++) labels[i] = Loc.t(this, options[i]);
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, title))
+                .setSingleChoiceItems(labels, current, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.putGesture(key, values[which]);
+                        d.dismiss();
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
     // ================= 展开背景 =================
 
     private String panelBgName() {
@@ -1340,8 +1409,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIF_PERM && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            IslandKeepAliveService.start(this);
+            toast("已开启后台保活通知");
+        }
+        updateStatus();
+    }
+
+    private boolean ignoreBatteryOptimizations() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        return pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_BATTERY_OPT) { updateStatus(); return; }
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             if (requestCode == REQ_EXPORT) pendingExportJson = null;
             return;
@@ -1522,6 +1607,14 @@ public class MainActivity extends Activity {
             boolean canWrite = false;
             try { canWrite = Settings.System.canWrite(this); } catch (Throwable ignored) {}
             setChip(writeChip, canWrite, Loc.t(this, "已授权"), Loc.t(this, "去授权"));
+        }
+        boolean canPost = Build.VERSION.SDK_INT < 33
+                || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+        if (fgsChip != null) setChip(fgsChip, canPost, Loc.t(this, "已授权"), Loc.t(this, "去授权"));
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        if (batteryChip != null) {
+            setChip(batteryChip, pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()),
+                    Loc.t(this, "已加入"), Loc.t(this, "去加入"));
         }
 
         if (heroCover != null) {
