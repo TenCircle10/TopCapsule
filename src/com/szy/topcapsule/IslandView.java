@@ -143,6 +143,15 @@ public class IslandView extends View implements IslandController.Host {
     private boolean shadeFired;
     /** 空闲时直接拖动胶囊调整位置 */
     private boolean dragMove;
+    /** 长按震动确认「已按住」后才允许拖动，避免普通点击被误判为位置调整 */
+    private boolean dragArmed = false;
+    private final Runnable armDragRun = new Runnable() {
+        @Override public void run() {
+            dragArmed = true;
+            ui.removeCallbacks(longPressRun);
+            if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        }
+    };
     private float dragBaseOffX, dragBaseOffY;
     /** 横向滑动手势：向内收起 / 隐藏胶囊，向外唤出 / 展开卡片 */
     /** 手指是否超过单击滑动阈值；超过后绝不再当单击处理 */
@@ -387,8 +396,13 @@ public class IslandView extends View implements IslandController.Host {
     private float centerXFor(float contentW) {
         float base = winW > 0 ? winW : (getWidth() > 0 ? getWidth() : 1);
         float half = Math.max(1f, contentW) / 2f + dp(2);
-        float cx = base / 2f + dp(st.offsetX());
-        if (base - half < half) return base / 2f;
+        float anchor = base / 2f;
+        if (whost.hasCutout()) {
+            float cc = whost.getCutoutCenterX();
+            if (cc > 0f && cc < base) anchor = cc;
+        }
+        float cx = anchor + dp(st.offsetX());
+        if (base - half < half) return anchor;
         return Math.max(half, Math.min(base - half, cx));
     }
 
@@ -412,7 +426,7 @@ public class IslandView extends View implements IslandController.Host {
             }
             float base = winW > 0 ? winW : (getWidth() > 0 ? getWidth() : 1);
             float hs = st.heightScale();
-            float zw = dp(180);
+            float zw = dp(180 * deviceWidthScale());
             float zh = dp(60);
             float cx = Math.max(zw / 2f, Math.min(base - zw / 2f, centerXFor(zw)));
             whost.onContentFrame(cx - zw / 2f, pillTop - dp(3), zw, zh);
@@ -437,9 +451,12 @@ public class IslandView extends View implements IslandController.Host {
     private float idleW() {
         float sw = getResources().getDisplayMetrics().widthPixels;
         float hs = st.heightScale();
-        float base = whost.hasCutout() ? whost.getCutoutWidth() + dp(20) : dp(132);
+        float ds = deviceWidthScale();
+        float base = whost.hasCutout()
+                ? Math.max(whost.getCutoutWidth() + dp(20), dp(140) * ds)
+                : dp(132) * ds;
         if (ctl.state == IslandController.ST_NONE && st.clockEnabled()) {
-            base = Math.max(base, fitWidth(clockLabel(), 12.5f, 20, 86, 260));
+            base = Math.max(base, fitWidth(clockLabel(), 12.5f, 20, 86, 260) * ds);
         }
         float w = Math.max(base * st.widthScale() * hs, dp(72) * hs);
         return Math.min(w, Math.max(dp(72), sw - dp(12)));
@@ -483,8 +500,32 @@ public class IslandView extends View implements IslandController.Host {
         catch (Throwable t) { return true; }
     }
 
+    /** 屏幕宽度（dp）与横竖屏判断：平板/横屏需要等比放宽胶囊，而不是固定手机宽度 */
+    private float screenWdp() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return dm.widthPixels / Math.max(1f, dm.density);
+    }
+    private boolean isLandscape() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return dm.widthPixels > dm.heightPixels;
+    }
+    /** 相对 360dp 手机的设备宽度系数，限制在 0.9~1.8，避免平板显得过窄 */
+    private float deviceWidthScale() {
+        return Math.max(0.9f, Math.min(1.8f, screenWdp() / 360f));
+    }
+    /** 展开卡片基础宽度：竖屏随屏宽增长但封顶，横屏按较短边比例放宽 */
+    private float panelBaseW() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        float sw = screenWdp();
+        float sh = dm.heightPixels / Math.max(1f, dm.density);
+        // 全部在 dp 空间计算后再转 px
+        float base = isLandscape()
+                ? Math.min(sw * 0.42f, Math.max(420f, sh * 0.72f))
+                : Math.min(sw * 0.86f, 400f);
+        return dp(Math.max(300f, base));
+    }
     private float scaled(float baseDp) {
-        return Math.max(dp(baseDp) * st.widthScale(), dp(72));
+        return Math.max(dp(baseDp) * deviceWidthScale() * st.widthScale(), dp(72));
     }
 
     private void computeTargets(int s) {
@@ -492,9 +533,10 @@ public class IslandView extends View implements IslandController.Host {
         if (expanded) {
             float maxW = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(20);
             float ws = st.widthScale();
-            tw = Math.min(dp(340) * ws, maxW);
+            float pb = panelBaseW();
+            tw = Math.min(pb * ws, maxW);
             switch (s) {
-                case IslandController.ST_MUSIC: tw = Math.min(dp(358) * ws, maxW); th = dp(268); break;
+                case IslandController.ST_MUSIC: tw = Math.min((pb + dp(18)) * ws, maxW); th = dp(268); break;
                 case IslandController.ST_TIMER: th = dp(200); break;
                 case IslandController.ST_NOTIF: th = dp(168); break;
                 case IslandController.ST_QUICK: th = dp(168); break;
@@ -2303,6 +2345,8 @@ public class IslandView extends View implements IslandController.Host {
                 longPressFired = false;
                 shadeFired = false;
                 dragMove = false;
+                dragArmed = false;
+                ui.removeCallbacks(armDragRun);
                 swipeActive = false;
                 swipeConsumed = false;
                 swipeAmount = 0f;
@@ -2344,6 +2388,9 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 ui.removeCallbacks(autoCollapseRun);
                 ui.postDelayed(longPressRun, 460);
+                if (st.dragMoveEnabled() && !expanded && ctl.state == IslandController.ST_NONE && !swipeHidden) {
+                    ui.postDelayed(armDragRun, 280);
+                }
                 return true;
             }
             case MotionEvent.ACTION_MOVE: {
@@ -2403,12 +2450,9 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (expandDrag) {
                     expandDragP = clamp01(mdy / dp(110));
-                    float maxW = Math.min((expanded ? dp(340) : dp(340)) * st.widthScale(),
-                            (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(20));
-                    if (ctl.state == IslandController.ST_MUSIC) {
-                        maxW = Math.min(dp(358) * st.widthScale(),
-                                (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(20));
-                    }
+                    float avail = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(20);
+                    float maxW = Math.min((panelBaseW() + (ctl.state == IslandController.ST_MUSIC ? dp(18) : 0))
+                            * st.widthScale(), avail);
                     float baseW = lastCollapsedW > 0 ? lastCollapsedW : idleW();
                     wS.jumpTo(baseW + (maxW - baseW) * expandDragP);
                     hS.jumpTo(idleH() + (dp(268) - idleH()) * expandDragP);
@@ -2435,8 +2479,8 @@ public class IslandView extends View implements IslandController.Host {
                         invalidate();
                         return true;
                     }
-                    // 手动拖动位置：仅空闲态、且未关闭「允许拖动胶囊」时生效
-                    if (st.dragMoveEnabled() && ctl.state == IslandController.ST_NONE) {
+                    // 手动拖动位置：必须先长按震动确认已按住，否则不算拖动
+                    if (dragArmed && st.dragMoveEnabled() && ctl.state == IslandController.ST_NONE) {
                         if (!dragMove && (Math.abs(mdx) > dp(6) || Math.abs(mdy) > dp(6))) {
                             dragMove = true;
                             ui.removeCallbacks(longPressRun);
@@ -2465,6 +2509,8 @@ public class IslandView extends View implements IslandController.Host {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
                 ui.removeCallbacks(longPressRun);
+                ui.removeCallbacks(armDragRun);
+                dragArmed = false;
                 if (expandDrag) {
                     expandDrag = false;
                     float p = expandDragP;
@@ -2515,8 +2561,9 @@ public class IslandView extends View implements IslandController.Host {
                             wS.kick(-Math.min(900f, Math.abs(vx)));
                         }
                     } else {
-                        wS.setTarget(expanded ? Math.min(dp(340) * st.widthScale(),
-                                (winW > 0 ? winW : 1080) - dp(20)) : idleW());
+                        wS.setTarget(expanded ? Math.min(panelBaseW() * st.widthScale(),
+                                (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(20))
+                                : idleW());
                         wS.kick(dp(90));   // 未达阈值回弹归位
                     }
                     startLoop();
@@ -2713,6 +2760,7 @@ public class IslandView extends View implements IslandController.Host {
         stopLoop();
         ui.removeCallbacks(staticRefresh);
         ui.removeCallbacks(longPressRun);
+        ui.removeCallbacks(armDragRun);
         ui.removeCallbacks(autoCollapseRun);
         ui.removeCallbacks(singleTapRun);
         ui.removeCallbacks(staticRefresh);
