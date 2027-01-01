@@ -147,7 +147,8 @@ public class IslandView extends View implements IslandController.Host {
     private boolean swipeActive = false;
     private boolean swipeInward = false;
     private boolean swipeConsumed = false;
-    private float swipeDx = 0f;
+    /** 横向滑动跟手进度 0~1：驱动「卷轴式」对称展开/收起，不平移胶囊重心 */
+    private float swipeAmount = 0f;
     /** 胶囊被横向向内滑动暂时收起隐藏时，只保留一个透明触摸热区等待向外滑动唤出 */
     private boolean swipeHidden = false;
     /** 单击已立即响应，紧接着的第二击用于双击动作 */
@@ -281,7 +282,10 @@ public class IslandView extends View implements IslandController.Host {
         curR = (float) rS.position;
         pillTop = computePillTop();
 
-        setAlpha(clamp01((float) aS.position));
+        // 隐藏态向外滑唤出时，视图整体 alpha 也要跟手，否则 drawFrame 画出来也会被 View alpha 抹掉
+        float viewAlpha = clamp01((float) aS.position);
+        if (swipeActive && !swipeInward) viewAlpha = Math.max(viewAlpha, swipeAmount);
+        setAlpha(viewAlpha);
         pillCx = (float) xS.position;
         syncTouchArea();
         invalidate();
@@ -785,20 +789,27 @@ public class IslandView extends View implements IslandController.Host {
 
     private void drawFrame(Canvas canvas) {
         resolveTheme();
+        // 卷轴式对称手势：胶囊重心固定在 pillCx，只按手指进度改变可见宽度（左右同时收/放），
+        // 绝不整体跟着手指左右平移；视觉上像从中间展开/卷起的卷轴。
+        float reveal = 1f;
+        if (swipeActive) reveal = Math.max(0.01f, swipeInward ? 1f - swipeAmount : swipeAmount);
         float a = clamp01((float) cS.position);
+        if (swipeActive && !swipeInward) a = Math.max(a, reveal);
         float overall = clamp01((float) aS.position);
+        if (swipeActive && !swipeInward) overall = Math.max(overall, reveal);
         if (overall <= 0.004f) return;
         if (!xInit) { xS.jumpTo(centerXFor(curW > 0 ? curW : idleW())); xInit = true; }
-        pillCx = (float) xS.position + swipeDx;
+        pillCx = (float) xS.position;
 
         // 不再做挤压拉伸：宽度弹簧超调时会画出超过窗口的宽度而被窗口裁掉，
         // 这正是之前“抽一下”的来源。现在形变完全由宽高弹簧本身负责。
-        float w = curW, h = curH;
+        float w = curW * reveal, h = curH;
+        float r = Math.min(curR, w / 2f);
         rect.set(pillCx - w / 2, pillTop, pillCx + w / 2, pillTop + h);
         tmp.set(rect);
 
         path.reset();
-        path.addRoundRect(tmp, curR, curR, Path.Direction.CW);
+        path.addRoundRect(tmp, r, r, Path.Direction.CW);
 
         int s = ctl.state;
         if (expanded && s == IslandController.ST_NONE) s = IslandController.ST_QUICK;
@@ -2208,7 +2219,7 @@ public class IslandView extends View implements IslandController.Host {
                 dragMove = false;
                 swipeActive = false;
                 swipeConsumed = false;
-                swipeDx = 0f;
+                swipeAmount = 0f;
                 tapSecondPending = false;
                 pressedIdx = -1;
                 long now = android.os.SystemClock.uptimeMillis();
@@ -2265,12 +2276,19 @@ public class IslandView extends View implements IslandController.Host {
                 if (expanded) {
                     if (Math.abs(mdx) > dp(14) || Math.abs(mdy) > dp(14)) ui.removeCallbacks(longPressRun);
                     if (pressedIdx >= 0 && Math.abs(mdx) > dp(10)) { pressedIdx = -1; invalidate(); }
-                    // 从卡片左右边缘向中间滑：收起卡片（对标小米超级岛）
-                    if (!swipeConsumed && Math.abs(mdx) > dp(46)
-                            && Math.abs(mdx) > Math.abs(mdy) * 1.3f
+                    // 从卡片左右边缘向中间滑：卷轴式对称收起，松手到位才 collapse
+                    if (!swipeActive && !swipeConsumed && Math.abs(mdx) > dp(8)
+                            && Math.abs(mdx) > Math.abs(mdy) * 1.15f
                             && Math.abs(downX - pillCx) > curW * 0.22f && isInward(downX, mdx)) {
-                        swipeConsumed = true;
-                        collapse();
+                        swipeActive = true;
+                        swipeInward = true;
+                        ui.removeCallbacks(longPressRun);
+                        startLoop();
+                        if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    }
+                    if (swipeActive) {
+                        swipeAmount = Math.max(0f, Math.min(1f, Math.abs(mdx) / dp(44)));
+                        invalidate();
                     }
                     return true;
                 }
@@ -2283,10 +2301,11 @@ public class IslandView extends View implements IslandController.Host {
                         ui.removeCallbacks(longPressRun);
                         ui.removeCallbacks(singleTapRun);
                         lastTapTime = 0;
+                        startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                     }
                     if (swipeActive) {
-                        swipeDx = Math.max(-dp(60), Math.min(dp(60), mdx * 0.35f));
+                        swipeAmount = Math.max(0f, Math.min(1f, Math.abs(mdx) / dp(44)));
                         invalidate();
                         return true;
                     }
@@ -2322,24 +2341,25 @@ public class IslandView extends View implements IslandController.Host {
                 ui.removeCallbacks(longPressRun);
                 if (swipeHidden || swipeConsumed) {
                     swipeConsumed = false;
-                    swipeDx = 0f;
+                    swipeAmount = 0f;
                     return true;
                 }
                 if (swipeActive) {
                     swipeActive = false;
-                    float mdx = x - downX;
-                    boolean fired = Math.abs(mdx) > dp(40);
-                    swipeDx = 0f;
+                    boolean fired = swipeAmount > 0.55f;
+                    swipeAmount = 0f;
                     if (fired && ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         if (swipeInward) {
-                            swipeHidden = true;
-                            expanded = false;
-                            ui.removeCallbacks(autoCollapseRun);
-                            lastTapTime = 0;
-                            lastTapCollapsed = false;
-                            retargetAll();
-                            startLoop();
+                            if (expanded) {
+                                collapse();
+                            } else {
+                                swipeHidden = true;
+                                expanded = false;
+                                ui.removeCallbacks(autoCollapseRun);
+                                retargetAll();
+                                startLoop();
+                            }
                         } else {
                             expand();
                         }

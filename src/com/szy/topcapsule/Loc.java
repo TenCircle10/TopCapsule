@@ -191,10 +191,10 @@ public final class Loc {
         p("允许拖动胶囊", "Allow dragging capsule");
         p("关闭后胶囊位置固定，只能在设置中调整", "When off, the capsule stays fixed; adjust its position in Settings");
         p("胶囊高度", "Capsule height");
-        p("胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出。液态玻璃两项仅对该主题生效。",
-                "Capsule height proportionally scales the collapsed pill's text, icons and width. Drag vertically to reposition; swipe horizontally to hide/summon. Liquid glass sliders apply to that theme only.");
-        p("横向滑动：从胶囊左右两侧向中间滑＝隐藏胶囊，从中间向左右两侧滑＝唤出 / 展开卡片（对标小米超级岛）。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。",
-                "Horizontal swipe: swipe inward from either edge to hide the capsule; swipe outward from the center to summon or expand it (HyperOS-style). Lock screen requires Android 9+; swipe down elsewhere on the status bar to open notifications.");
+        p("胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出（卷轴式对称展开，重心固定）。液态玻璃两项仅对该主题生效。",
+                "Capsule height proportionally scales the collapsed pill's text, icons and width. Drag vertically to reposition; swipe horizontally to hide/summon with a symmetric scroll reveal around a fixed center. Liquid glass sliders apply to that theme only.");
+        p("横向滑动（对标小米卷轴动效）：从胶囊左右两侧向中间滑＝对称收起隐藏，从中间向左右两侧滑＝对称唤出 / 展开，重心始终固定、不随手指平移；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。",
+                "Horizontal swipe (HyperOS scroll-style): swipe inward from either edge to roll the capsule shut symmetrically; swipe outward from the center to unroll or expand it. The center stays fixed and never follows your finger; turning off 'Allow dragging capsule' also locks its position. Lock screen requires Android 9+; swipe down elsewhere on the status bar to open notifications.");
         p("通知优先级", "Notification priority");
         p("名单内按名次优先显示，名单外按到达时间先后", "Listed apps show first in order; others follow arrival time");
         p("添加应用…", "Add app…");

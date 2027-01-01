@@ -529,7 +529,7 @@ public class MainActivity extends Activity {
         addSliderRow(look, "文字大小", "font_scale", 85, 125, "%");
         addSliderRow(look, "液态玻璃流光强度", "lg_intensity", 0, 150, "%");
         addSliderRow(look, "液态玻璃流光速度", "lg_speed", 20, 300, "%");
-        note(look, "胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出。液态玻璃两项仅对该主题生效。");
+        note(look, "胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出（卷轴式对称展开，重心固定）。液态玻璃两项仅对该主题生效。");
 
         // ---------- 分应用外观 ----------
         header(root, "分应用外观");
@@ -580,7 +580,7 @@ public class MainActivity extends Activity {
                 });
         addRow(gesture, "快捷面板按钮", Loc.fmt(this, "当前：%s", quickButtonsLabel()),
                 chevron(), new View.OnClickListener() { @Override public void onClick(View v) { pickQuickButtons(); } });
-        note(gesture, "横向滑动：从胶囊左右两侧向中间滑＝隐藏胶囊，从中间向左右两侧滑＝唤出 / 展开卡片（对标小米超级岛）。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
+        note(gesture, "横向滑动（对标小米卷轴动效）：从胶囊左右两侧向中间滑＝对称收起隐藏，从中间向左右两侧滑＝对称唤出 / 展开，重心始终固定、不随手指平移；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
 
         // ---------- 应用显示范围 ----------
         header(root, "显示范围 · 应用过滤");
