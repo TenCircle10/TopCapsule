@@ -21,6 +21,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
@@ -81,6 +82,18 @@ public class MainActivity extends Activity {
     private TextView writeChip;
     private SettingsStore st;
     private String pendingExportJson;
+    /** 顶部常驻分类跳转栏：避免设置页过长、找不到底部选项 */
+    private ScrollView scrollView;
+    private final List<TextView> tabChips = new ArrayList<>();
+    private final List<View> tabTargets = new ArrayList<>();
+    private long tabJumpUntil = 0L;
+    /** 设置项触发 recreate 时保存滚动位置，避免页面弹回顶部 */
+    private static int savedScrollY = 0;
+
+    @Override public void recreate() {
+        if (scrollView != null) savedScrollY = scrollView.getScrollY();
+        super.recreate();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -118,10 +131,11 @@ public class MainActivity extends Activity {
         return tv;
     }
 
-    private void header(LinearLayout parent, String title) {
+    private TextView header(LinearLayout parent, String title) {
         TextView tv = text(title, 12.5f, SECONDARY, false);
         tv.setPadding(dp(30), dp(20), dp(20), dp(7));
         parent.addView(tv);
+        return tv;
     }
 
     private LinearLayout card(LinearLayout parent) {
@@ -290,14 +304,33 @@ public class MainActivity extends Activity {
     // ================= 页面 =================
 
     private void build() {
+        tabChips.clear();
+        tabTargets.clear();
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackgroundColor(CANVAS);
         ScrollView sv = new ScrollView(this);
+        scrollView = sv;
         sv.setBackgroundColor(CANVAS);
         sv.setFillViewport(true);
+        outer.addView(sv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(0, dp(26), 0, dp(36));
         sv.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+        sv.setOnScrollChangeListener(new View.OnScrollChangeListener() {
+            @Override public void onScrollChange(View v, int sx, int sy, int ox, int oy) {
+                if (System.currentTimeMillis() < tabJumpUntil) return;
+                int active = 0;
+                for (int i = 1; i < tabTargets.size(); i++) {
+                    View t = tabTargets.get(i);
+                    if (t != null && t.getTop() <= sy + dp(80)) active = i;
+                }
+                styleTabs(active);
+            }
+        });
 
         TextView title = text("顶栏胶囊", 32f, LABEL, true);
         title.setPadding(dp(20), dp(12), dp(20), dp(2));
@@ -392,7 +425,7 @@ public class MainActivity extends Activity {
         }
 
         // ---------- 权限 ----------
-        header(root, "权限");
+        jump("权限", header(root, "权限"));
         LinearLayout perm = card(root);
         a11yChip = stateChip(IslandAccessibilityService.isConnected());
         addRow(perm, "无障碍服务", "绘制胶囊、识别前台应用（不读取屏幕内容）",
@@ -423,7 +456,7 @@ public class MainActivity extends Activity {
                 } });
 
         // ---------- 外观 ----------
-        header(root, "外观");
+        jump("外观", header(root, "外观"));
         LinearLayout look = card(root);
         preview = new IslandPreview(this);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
@@ -532,7 +565,7 @@ public class MainActivity extends Activity {
         note(look, "胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出（卷轴式对称展开，重心固定）。液态玻璃两项仅对该主题生效。");
 
         // ---------- 分应用外观 ----------
-        header(root, "分应用外观");
+        jump("分应用", header(root, "分应用外观"));
         LinearLayout lookApp = card(root);
         addRow(lookApp, "分应用外观",
                 st.appLookCount() > 0 ? Loc.fmt(this, "已为 %d 个应用设置独立外观", st.appLookCount())
@@ -549,7 +582,7 @@ public class MainActivity extends Activity {
                 });
 
         // ---------- 手势与唤出 ----------
-        header(root, "手势与唤出");
+        jump("手势", header(root, "手势与唤出"));
         LinearLayout gesture = card(root);
         final String[] clickOpts = {"默认（展开当前卡片/快捷面板）", "总是打开快捷面板", "锁屏", "无动作"};
         final String[] doubleOpts = {"锁屏", "快捷面板", "无动作"};
@@ -583,7 +616,7 @@ public class MainActivity extends Activity {
         note(gesture, "横向滑动（对标小米卷轴动效）：从胶囊左右两侧向中间滑＝对称收起隐藏，从中间向左右两侧滑＝对称唤出 / 展开，重心始终固定、不随手指平移；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
 
         // ---------- 应用显示范围 ----------
-        header(root, "显示范围 · 应用过滤");
+        jump("过滤", header(root, "显示范围 · 应用过滤"));
         LinearLayout appCard = card(root);
         final String[] filterNames = {"关闭（所有应用都显示）", "仅白名单应用显示", "黑名单应用不显示"};
         final int fmode = st.appFilterMode();
@@ -630,7 +663,7 @@ public class MainActivity extends Activity {
         }
 
         // ---------- 通知过滤 · 免打扰 ----------
-        header(root, "通知过滤 · 免打扰");
+        jump("通知", header(root, "通知过滤 · 免打扰"));
         LinearLayout notifCard = card(root);
         addRow(notifCard, "通知优先级", "名单内按名次优先显示，名单外按到达时间先后",
                 chevron(), new View.OnClickListener() {
@@ -667,7 +700,7 @@ public class MainActivity extends Activity {
         note(notifCard, "通用降噪：常驻/前台服务/进度类通知不弹胶囊（Syncthing-Fork、Battery Monitor、F-Droid、番茄钟等）。默认已屏蔽 Syncthing-Fork、Kazumi、F-Droid、KomiStore、Tomato、Legado MD3、XNotes 的通知，可在上方单独恢复。");
 
         // ---------- 音乐 ----------
-        header(root, "音乐");
+        jump("音乐", header(root, "音乐"));
         LinearLayout musicCard = card(root);
         LinearLayout mediaRow = addRow(musicCard, "当前播放", "点击可刷新媒体会话", null,
                 new View.OnClickListener() { @Override public void onClick(View v) {
@@ -698,7 +731,7 @@ public class MainActivity extends Activity {
                 } });
 
         // ---------- 功能 ----------
-        header(root, "功能");
+        jump("更多", header(root, "功能"));
         LinearLayout feat = card(root);
         addRow(feat, "充电动画", "插电自动弹开，没音乐时常驻显示电量", iosSwitch("charging", true), null);
         addRow(feat, "计时器", "快捷面板内置倒计时", iosSwitch("timer", true), null);
@@ -793,8 +826,69 @@ public class MainActivity extends Activity {
         foot.setLineSpacing(dp(3), 1f);
         root.addView(foot);
 
-        setContentView(sv);
+        jump("概览", null);
+        outer.addView(buildTabBar(), 0);
+        setContentView(outer);
+        final int restoreY = savedScrollY;
+        savedScrollY = 0;
+        if (restoreY > 0) {
+            sv.post(new Runnable() {
+                @Override public void run() {
+                    if (scrollView == sv) scrollView.scrollTo(0, restoreY);
+                }
+            });
+        }
         updateStatus();
+    }
+
+    private void jump(String label, View target) {
+        tabChips.add(text(label, 12.5f, LABEL, false));
+        tabTargets.add(target);
+    }
+
+    /** 顶部横向分类栏：点一下直达对应分组，滚动时高亮当前分类 */
+    private View buildTabBar() {
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setBackgroundColor(CANVAS);
+        hs.setHorizontalScrollBarEnabled(false);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        for (int i = 0; i < tabChips.size(); i++) {
+            final int idx = i;
+            TextView chip = tabChips.get(i);
+            chip.setPadding(dp(14), dp(7), dp(14), dp(7));
+            chip.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(dp(4), 0, dp(4), 0);
+            chip.setLayoutParams(lp);
+            chip.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    View target = tabTargets.get(idx);
+                    int y = target == null || scrollView == null ? 0
+                            : Math.max(0, target.getTop() - dp(6));
+                    if (scrollView != null) scrollView.smoothScrollTo(0, y);
+                    tabJumpUntil = System.currentTimeMillis() + 480L;
+                    styleTabs(idx);
+                }
+            });
+            bar.addView(chip);
+        }
+        hs.addView(bar, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        styleTabs(0);
+        return hs;
+    }
+
+    private void styleTabs(int active) {
+        for (int i = 0; i < tabChips.size(); i++) {
+            TextView chip = tabChips.get(i);
+            boolean on = i == active;
+            chip.setBackground(round(on ? BLUE : CARD, 11));
+            chip.setTextColor(on ? Color.WHITE : LABEL);
+            chip.setTypeface(Typeface.DEFAULT, on ? Typeface.BOLD : Typeface.NORMAL);
+        }
     }
 
     /** 诊断日志：直接展示报告，并可复制或调起系统分享（文本形式，不读写存储） */

@@ -171,6 +171,12 @@ public final class Loc {
         p("分享", "Share");
         p("复制", "Copy");
         p("关闭", "Close");
+        p("概览", "Overview");
+        p("分应用", "Per-app");
+        p("手势", "Gestures");
+        p("过滤", "Filter");
+        p("通知", "Alerts");
+        p("更多", "More");
         p("展开背景", "Expanded background");
         p("仅影响展开后的卡片，收起态仍用主题胶囊底", "Applies to the expanded card; the collapsed pill follows the theme");
         p("跟随主题", "Follow theme");
