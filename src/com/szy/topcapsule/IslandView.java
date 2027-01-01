@@ -64,18 +64,12 @@ public class IslandView extends View implements IslandController.Host {
             ICON_HEART = 16, ICON_LYRICS = 17, ICON_TEMP = 18;
 
     private final SettingsStore st;
+    private final MotionEngine eng;
     private final IslandController ctl = IslandController.get();
     private final WindowHost whost;
 
     // ---- 弹簧 ----
-    private final Spring wS = new Spring(132);
-    private final Spring hS = new Spring(34);
-    private final Spring rS = new Spring(17);
-    private final Spring aS = new Spring(0f);
-    private final Spring cS = new Spring(0f);
-    private final Spring eS = new Spring(0f);
     /** 水平中心弹簧：空闲小胶囊可贴近屏幕边缘，展开时平滑回到卡片不出界的位置 */
-    private final Spring xS = new Spring(0f);
     private boolean xInit = false;
 
     private float pillTop;
@@ -168,14 +162,13 @@ public class IslandView extends View implements IslandController.Host {
     /** 是否从胶囊两端起手：两端严格 1:1，中间侧先快追手再缓收 */
     private boolean swipeFromEdge = false;
     /** 双灵动岛：主岛 + 右侧小圆球；点击圆球左右槽位互换大小，中心位置不变 */
-    private final Spring dualSwapS = new Spring(0f);
     private boolean dualSwapped = false;
     private boolean dotTap = false;
     private boolean pressedAny = false;
     private float dualLeftCx = 0f, dualRightCx = 0f, dualFullW = 0f;
     private float dualDotD = dp(34f);
     private android.view.VelocityTracker swipeVt;
-    /** 收起/展开动画进行中：直接由宽度 wS 弹簧驱动卷轴开合，避免双弹簧叠加导致展不到目标宽度 */
+    /** 收起/展开动画进行中：直接由宽度 eng.wS 弹簧驱动卷轴开合，避免双弹簧叠加导致展不到目标宽度 */
     private boolean hideAnimating = false;
     private boolean collapseAnimating = false;
     /** 手势主轴锁定：1 横滑  2 上滑；上滑容许左右偏移，先触发的主轴胜出 */
@@ -202,8 +195,6 @@ public class IslandView extends View implements IslandController.Host {
         @Override public void run() { lastTapTime = 0; doClickAction(); }
     };
     /** 控件按压回弹与整体挤压回弹（参考 ColorOS 柔性反馈 / HyperOS 触感协同） */
-    private final Spring pressS = new Spring(1f);
-    private final Spring bumpS = new Spring(1f);
     private final RectF seekBar = new RectF();
     private final RectF seekHit = new RectF();
 
@@ -247,77 +238,9 @@ public class IslandView extends View implements IslandController.Host {
         st = new SettingsStore(c);
         whost = wh;
         ctl.host = this;
-        // 对标小米超级岛的「可打断 + 轻微回弹」：不同轴不同阻尼，
-        // 宽度/圆角 ζ≈0.68 有明显但克制的弹性腰身，高度/内容 ζ≈0.80 不抖文字，alpha 单调不闪。
-        wS.stiffness = 380; wS.damping = 27;
-        hS.stiffness = 340; hS.damping = 29;
-        rS.stiffness = 380; rS.damping = 28;
-        cS.stiffness = 300; cS.damping = 26;
-        aS.stiffness = 280; aS.damping = 32;
-        eS.stiffness = 360; eS.damping = 31;
-        xS.stiffness = 340; xS.damping = 30;
-        pressS.stiffness = 380; pressS.damping = 20;   // ζ≈0.51，按钮按压有体积感与回弹
-        bumpS.stiffness = 400; bumpS.damping = 22;     // ζ≈0.55，整体挤压后回弹
-        applyOpenSprings();
-        dualSwapS.stiffness = 320; dualSwapS.damping = 24;
+        eng = new MotionEngine(st);
         setLayerType(LAYER_TYPE_HARDWARE, null);
         loadFont();
-    }
-
-    /**
-     * 展开曲线：外壳略慢且带克制过冲（对标 Apple Island 开 0.40s/0.74、HyperOS appear 0.62），
-     * 内容独立淡入（ζ≈0.81 不抖文字），呈现「缓慢舒展 + 轻微弹跳」。
-     */
-    private float motionK() {
-        int m = st.motionStyle();
-        return m == 0 ? 0.72f : (m == 2 ? 1.38f : 1f);
-    }
-    private float motionC() {
-        int m = st.motionStyle();
-        return m == 0 ? 0.93f : (m == 2 ? 1.10f : 1f);
-    }
-    private void applyOpenSprings() {
-        float mk = motionK(), mc = motionC();
-        // 展开：克制回弹（对标 HyperOS「有动效但不夸张」），ζ≈0.73~0.75、过冲约 3%
-        wS.stiffness = 195 * mk; wS.damping = 20.5f * mc; // ζ≈0.734，~3.2% 过冲
-        hS.stiffness = 190 * mk; hS.damping = 20 * mc;    // ζ≈0.726，~3.5% 过冲
-        rS.stiffness = 200 * mk; rS.damping = 21 * mc;
-        eS.stiffness = 205 * mk; eS.damping = 22 * mc;
-        cS.stiffness = 190 * mk; cS.damping = 22 * mc;    // 内容慢半拍淡入，外壳/内容分离
-        xS.stiffness = 210 * mk; xS.damping = 22 * mc;
-        aS.stiffness = 260; aS.damping = 28;
-    }
-
-    /** 收起曲线：放缓、优雅收敛，轻轻收腰后从容归位，不再「唰一下」 */
-    private void applyCloseSprings() {
-        float mk = motionK(), mc = motionC();
-        wS.stiffness = 185 * mk; wS.damping = 19 * mc;   // ζ≈0.70
-        hS.stiffness = 195 * mk; hS.damping = 20 * mc;
-        rS.stiffness = 195 * mk; rS.damping = 20 * mc;
-        eS.stiffness = 200 * mk; eS.damping = 21 * mc;
-        cS.stiffness = 195 * mk; cS.damping = 22 * mc;
-        xS.stiffness = 195 * mk; xS.damping = 20 * mc;
-    }
-
-    /** 隐藏曲线：向状态栏方向收拢并顺势上浮渐隐 */
-    private void applyHideSprings() {
-        float mk = motionK(), mc = motionC();
-        wS.stiffness = 230 * mk; wS.damping = 22 * mc;   // ζ≈0.725
-        hS.stiffness = 240 * mk; hS.damping = 23 * mc;
-        rS.stiffness = 240 * mk; rS.damping = 23 * mc;
-        cS.stiffness = 220 * mk; cS.damping = 22 * mc;
-        xS.stiffness = 240 * mk; xS.damping = 23 * mc;
-    }
-
-    /** 回弹曲线：未达阈值松手时的「Q 弹」归位，带明显但不过分的过冲 */
-    private void applyBounceSprings() {
-        float mk = motionK(), mc = motionC();
-        wS.stiffness = 300 * mk; wS.damping = 21 * mc;   // ζ≈0.61，克制弹性
-        hS.stiffness = 320 * mk; hS.damping = 23 * mc;
-        rS.stiffness = 300 * mk; rS.damping = 18 * mc;
-        cS.stiffness = 260 * mk; cS.damping = 24 * mc;
-        xS.stiffness = 280 * mk; xS.damping = 20 * mc;
-        aS.stiffness = 260; aS.damping = 24;
     }
 
     /** 跟手收拢到窄于此宽度时不再留竖条，改为上浮渐隐 */
@@ -368,17 +291,7 @@ public class IslandView extends View implements IslandController.Host {
     };
 
     private void tick(double dt) {
-        boolean moving = false;
-        moving |= !wS.step(dt);
-        moving |= !hS.step(dt);
-        moving |= !rS.step(dt);
-        moving |= !aS.step(dt);
-        moving |= !cS.step(dt);
-        moving |= !eS.step(dt);
-        moving |= !xS.step(dt);
-        moving |= !pressS.step(dt);
-        moving |= !bumpS.step(dt);
-        moving |= !dualSwapS.step(dt);
+        boolean moving = eng.step(dt);
         long shakeEl = shakeStart > 0 ? android.os.SystemClock.uptimeMillis() - shakeStart : -1L;
         if (shakeEl >= 0 && shakeEl < 420L) {
             double t = shakeEl / 420.0;
@@ -389,19 +302,19 @@ public class IslandView extends View implements IslandController.Host {
             shakeStart = -1L;
         }
         // 卷轴收拢到几乎为 0 时才切换逻辑状态，杜绝「中间一条细线」
-        if (hideAnimating && wS.position <= dp(8)) {
+        if (hideAnimating && eng.wS.position <= dp(8)) {
             // 关键：隐藏时不要 retargetAll（它会把宽度目标设回 idleW，导致「缩成一条→又扩到最大→淡出」）
             hideAnimating = false;
             swipeHidden = true;
             expanded = false;
             ui.removeCallbacks(autoCollapseRun);
-            wS.jumpTo(0f);
-            // 画面已完全不可见，直接归零，避免隐藏后 aS 空转及再次唤出时 alpha 错层
-            aS.jumpTo(0f);
-            cS.jumpTo(0f);
+            eng.wS.jumpTo(0f);
+            // 画面已完全不可见，直接归零，避免隐藏后 eng.aS 空转及再次唤出时 alpha 错层
+            eng.aS.jumpTo(0f);
+            eng.cS.jumpTo(0f);
             startLoop();
         }
-        if (collapseAnimating && wS.position <= Math.max(dp(10), lastCollapsedW)) {
+        if (collapseAnimating && eng.wS.position <= Math.max(dp(10), lastCollapsedW)) {
             collapseAnimating = false;
             collapse(false);
             startLoop();
@@ -416,16 +329,16 @@ public class IslandView extends View implements IslandController.Host {
             retargetAll();
         }
 
-        curW = (float) wS.position;
-        curH = (float) hS.position;
-        curR = (float) rS.position;
+        curW = (float) eng.wS.position;
+        curH = (float) eng.hS.position;
+        curR = (float) eng.rS.position;
         // 收起到一定宽度后开始「边往上走边渐隐」，像退回上方状态栏
         // hideBase 仅用于日志诊断前的宽度基准，渐隐统一走 swipeFadeStart()
         float vanishW = dp(24);
         float fs = swipeFadeStart();
-        float followW = (float) wS.position * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
+        float followW = (float) eng.wS.position * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
         // 跟手与松手收拢共用同一条「上浮渐隐」曲线，切换瞬间 alpha / 上移量完全连续
-        float shrinkW = hideAnimating ? (float) wS.position : followW;
+        float shrinkW = hideAnimating ? (float) eng.wS.position : followW;
         float lift = (!expanded && (swipeActive || hideAnimating))
                 ? clamp01((fs - shrinkW) / Math.max(dp(1), fs - vanishW)) : 0f;
         swipeFade = swipeActive ? lift : 0f;
@@ -433,20 +346,20 @@ public class IslandView extends View implements IslandController.Host {
         pillTop = computePillTop() - dp(18) * lift;
 
         // 隐藏态向外滑唤出时，视图整体 alpha 也要跟手，否则 drawFrame 画出来也会被 View alpha 抹掉
-        float viewAlpha = clamp01((float) aS.position);
+        float viewAlpha = clamp01((float) eng.aS.position);
         if (hideAnimating || collapseAnimating) {
-            viewAlpha = Math.min(viewAlpha, clamp01((float) wS.position / dp(16)));
+            viewAlpha = Math.min(viewAlpha, clamp01((float) eng.wS.position / dp(16)));
         }
         viewAlpha *= (1f - lift);
         setAlpha(viewAlpha);
-        pillCx = (float) xS.position;
+        pillCx = (float) eng.xS.position;
         syncTouchArea();
         invalidate();
 
         // 液态玻璃：只要屏幕上有可见像素就持续驱动高光流动；息屏/隐藏/强度为 0 后自动停
         if (st.themeForApp(ctl.foregroundPkg) == SettingsStore.THEME_LIQUID
                 && st.lgIntensity() > 0.001f
-                && clamp01((float) aS.position) > 0.02f
+                && clamp01((float) eng.aS.position) > 0.02f
                 && whost.isScreenOn()) moving = true;
         boolean live = (s == IslandController.ST_MUSIC && ctl.playing) || seekDrag;
         if (!moving && !live) {
@@ -478,7 +391,7 @@ public class IslandView extends View implements IslandController.Host {
 
     /** 面板/胶囊仍在显示、且状态没有切换时才继续刷新 */
     private boolean idleClockShowing() {
-        return !expanded && clamp01((float) aS.position) > 0.01f && appAllowed();
+        return !expanded && clamp01((float) eng.aS.position) > 0.01f && appAllowed();
     }
 
     private void scheduleStaticRefresh(int s) {
@@ -503,7 +416,7 @@ public class IslandView extends View implements IslandController.Host {
 
     /**
      * 药丸中心（绘制窗口坐标）：按目标内容宽度夹取，保证内容不出屏幕。
-     * 空闲胶囊较窄，因此横向可移动范围明显更大；展开成卡片时由 xS 弹簧平滑归位。
+     * 空闲胶囊较窄，因此横向可移动范围明显更大；展开成卡片时由 eng.xS 弹簧平滑归位。
      */
     private float centerXFor(float contentW) {
         float base = winW > 0 ? winW : (getWidth() > 0 ? getWidth() : 1);
@@ -529,7 +442,7 @@ public class IslandView extends View implements IslandController.Host {
      * 中心在数学上就没有可移动的余地；尺寸变化只发生在完全透明的触摸层上，看不见。
      */
     private void syncTouchArea() {
-        float alpha = clamp01((float) aS.position);
+        float alpha = clamp01((float) eng.aS.position);
         // 双岛：热区覆盖主胶囊与小圆球，点圆球可横向互换
         if (!expanded && ctl.secondaryState != IslandController.ST_NONE && alpha > 0.06f) {
             float le = dualLeftCx - dualDotD / 2f - dp(10);
@@ -723,16 +636,16 @@ public class IslandView extends View implements IslandController.Host {
             tr = th / 2f;
         }
         if (!expanded) lastCollapsedW = tw;
-        wS.setTarget(tw);
-        hS.setTarget(th);
-        rS.setTarget(tr);
+        eng.wS.setTarget(tw);
+        eng.hS.setTarget(th);
+        eng.rS.setTarget(tr);
         // 之前在这里补初速度制造“弹开感”，反而让宽度冲过头再回弹，看起来像抽动。
         // 现在交给近临界阻尼弹簧，起步就已经够快。
-        aS.setTarget(visibleTarget() ? 1f : 0f);
-        cS.setTarget(visibleTarget() && (s != IslandController.ST_NONE || expanded) ? 1f : 0f);
-        eS.setTarget(expanded ? 1f : 0f);
+        eng.aS.setTarget(visibleTarget() ? 1f : 0f);
+        eng.cS.setTarget(visibleTarget() && (s != IslandController.ST_NONE || expanded) ? 1f : 0f);
+        eng.eS.setTarget(expanded ? 1f : 0f);
         float cxTarget = centerXFor(tw);
-        if (!xInit) { xS.jumpTo(cxTarget); xInit = true; } else { xS.setTarget(cxTarget); }
+        if (!xInit) { eng.xS.jumpTo(cxTarget); xInit = true; } else { eng.xS.setTarget(cxTarget); }
         startLoop();
     }
 
@@ -757,7 +670,7 @@ public class IslandView extends View implements IslandController.Host {
                     && ctl.charging
                     && System.currentTimeMillis() - ctl.chargePeekAt < 1500;
             // 换了一种卡片：内容先淡下去再随形变淡入，避免文字在旧尺寸里一闪
-            if (switched && s != IslandController.ST_NONE && cS.position > 0.4) cS.jumpTo(0.4);
+            if (switched && s != IslandController.ST_NONE && eng.cS.position > 0.4) eng.cS.jumpTo(0.4);
             lastState = s;
             retargetAll();
             if (chargePeek && !expanded && whost.isScreenOn()) {
@@ -1028,9 +941,9 @@ public class IslandView extends View implements IslandController.Host {
             drawDualIslands(canvas);
             return;
         }
-        float overall = clamp01((float) aS.position);
+        float overall = clamp01((float) eng.aS.position);
         if (hideAnimating || collapseAnimating) {
-            overall = Math.min(overall, clamp01((float) wS.position / dp(16)));
+            overall = Math.min(overall, clamp01((float) eng.wS.position / dp(16)));
         }
         if (overall <= 0.004f) return;
         int s = ctl.state;
@@ -1050,11 +963,11 @@ public class IslandView extends View implements IslandController.Host {
         float cxc = centerXFor(fullW + ballD + gap * 2f);
         float bxc = cxc - fullW / 2f - gap - ballD / 2f;
         dualLeftCx = bxc; dualRightCx = cxc; dualFullW = fullW; dualDotD = ballD;
-        float p = clamp01((float) dualSwapS.position);
+        float p = clamp01((float) eng.dualSwapS.position);
         float mid = (float) Math.sin(Math.PI * p);
         float cw = fullW * (1f - 0.18f * mid);   // 交换瞬间中心胶囊轻微收腰回弹
         float bd = ballD * (1f + 0.22f * mid);   // 左侧圆球同步鼓起
-        float overall = clamp01((float) aS.position);
+        float overall = clamp01((float) eng.aS.position);
         if (overall <= 0.004f) return;
         float cy = pillTop + idleH() / 2f;
         int centerState = p < 0.5f ? ctl.state : ctl.secondaryState;
@@ -1087,7 +1000,7 @@ public class IslandView extends View implements IslandController.Host {
 
     private void toggleDualSwap() {
         dualSwapped = !dualSwapped;
-        dualSwapS.retarget(dualSwapped ? 1f : 0f, dualSwapped ? 0.55 : -0.55);
+        eng.dualSwapS.retarget(dualSwapped ? 1f : 0f, dualSwapped ? 0.55 : -0.55);
         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         startLoop();
         invalidate();
@@ -1097,7 +1010,7 @@ public class IslandView extends View implements IslandController.Host {
     private void drawOneIsland(Canvas canvas, int s, float overall, float w0, float cx0) {
         resolveTheme();
         float reveal = swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f;
-        float a = clamp01((float) cS.position);
+        float a = clamp01((float) eng.cS.position);
         if (swipeHidden && swipeActive) {
             overall = Math.max(overall, reveal);
             a = Math.max(a, reveal);
@@ -1105,7 +1018,7 @@ public class IslandView extends View implements IslandController.Host {
         if (overall <= 0.004f) return;
         curW = w0;
         pillCx = cx0;
-        float bs = clamp01((float) bumpS.position);
+        float bs = clamp01((float) eng.bumpS.position);
         float availW = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(8);
         float press = (expanded && bs < 1f) ? 1f + 0.06f * (1f - bs) : 1f;
         float squish = swipeActive ? 1f + 0.12f * swipeProgress * (1f - 0.35f * swipeProgress) : 1f;
@@ -2294,7 +2207,7 @@ public class IslandView extends View implements IslandController.Host {
             boolean pressed = i == pressedIdx;
             float rad = b.b.height() / 2f;
             if (pressed) {
-                float sc = Math.max(0.86f, (float) pressS.position);
+                float sc = Math.max(0.86f, (float) eng.pressS.position);
                 float cx0 = b.b.centerX(), cy0 = b.b.centerY();
                 b.b.set(cx0 - b.b.width() * sc / 2f, cy0 - b.b.height() * sc / 2f,
                         cx0 + b.b.width() * sc / 2f, cy0 + b.b.height() * sc / 2f);
@@ -2733,10 +2646,7 @@ public class IslandView extends View implements IslandController.Host {
         lastSwipeX = x;
         float baseW = Math.max(dp(40), expanded ? curW : idleW());
         // 两端起手严格 1:1；从靠中间的两侧起手则先快速追上手，再渐进加阻尼慢慢向内收
-        float gain;
-        if (swipeFromEdge) gain = 1f;
-        else if (swipeProgress < 0.14f) gain = 1.55f;
-        else gain = 0.85f - 0.40f * clamp01((swipeProgress - 0.14f) / 0.7f);
+        float gain = eng.followGain(swipeFromEdge, swipeProgress);
         swipeProgress = Math.max(0f, Math.min(1f, swipeProgress + step * gain / baseW));
     }
 
@@ -2811,9 +2721,9 @@ public class IslandView extends View implements IslandController.Host {
                     pressedAny = pressedIdx >= 0;
                     if (pressedIdx >= 0) {
                         int hit = pressedIdx;
-                        pressS.jumpTo(0.94f);
-                        pressS.setTarget(0.94f);
-                        bumpS.jumpTo(0.92f);
+                        eng.pressS.jumpTo(0.94f);
+                        eng.pressS.setTarget(0.94f);
+                        eng.bumpS.jumpTo(0.92f);
                         startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         // 轻触时给下方控件一个可见的按压反馈
@@ -2855,10 +2765,10 @@ public class IslandView extends View implements IslandController.Host {
                         swipeHidden = false;
                         lastTapTime = 0;
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                        applyBounceSprings();
-                        wS.jumpTo(Math.max(dp(8), idleW() * clamp01(Math.abs(mdx) / dp(48))));
+                        eng.beginBounce();
+                        eng.wS.jumpTo(Math.max(dp(8), idleW() * clamp01(Math.abs(mdx) / dp(48))));
                         retargetAll();
-                        wS.kick(dp(180));
+                        eng.wS.kick(dp(180));
                         startLoop();
                         invalidate();
                     }
@@ -2876,7 +2786,7 @@ public class IslandView extends View implements IslandController.Host {
                     }
                     if (upSwipeActive) {
                         upSwipeAmount = clamp01(-mdy / dp(56));
-                        bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
+                        eng.bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
                         invalidate();
                         return true;
                     }
@@ -2910,7 +2820,7 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (upSwipeActive) {
                     upSwipeAmount = clamp01(-mdy / dp(56));
-                    bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
+                    eng.bumpS.jumpTo(1f - 0.06f * upSwipeAmount);
                     invalidate();
                     return true;
                 }
@@ -2982,7 +2892,7 @@ public class IslandView extends View implements IslandController.Host {
                         try { swipeVt.computeCurrentVelocity(1000); vy = -swipeVt.getYVelocity(); }
                         catch (Throwable ignored) {}
                     }
-                    bumpS.retarget(1f, dp(60));
+                    eng.bumpS.retarget(1f, dp(60));
                     if ((p > 0.35f || vy > 400f) && ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         doUpSwipeAction();
                     } else {
@@ -3017,35 +2927,35 @@ public class IslandView extends View implements IslandController.Host {
                     swipeFade = 0f;
                     if (fired && ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                        // 把当前手指画出的宽度交给 wS，松手后由单弹簧连续缓动收拢，无跳变
+                        // 把当前手指画出的宽度交给 eng.wS，松手后由单弹簧连续缓动收拢，无跳变
                         if (expanded) {
                             // 卡片收拢到「小胶囊宽度」即无缝接管，不先缩到 0 再弹开
-                            wS.jumpTo(Math.max(dp(8), Math.min(curW, lastCollapsedW)
+                            eng.wS.jumpTo(Math.max(dp(8), Math.min(curW, lastCollapsedW)
                                     + (curW - lastCollapsedW) * (1f - p)));
                             collapseAnimating = true;
-                            wS.setTarget(lastCollapsedW);
-                            wS.kick(-Math.min(700f, Math.max(0f, inwardV)));
+                            eng.wS.setTarget(lastCollapsedW);
+                            eng.wS.kick(-Math.min(700f, Math.max(0f, inwardV)));
                         } else {
-                            applyHideSprings();
+                            eng.beginHide();
                             hideAnimating = true;
                             ctl.secondaryState = IslandController.ST_NONE;
                             ui.removeCallbacks(autoCollapseRun);
-                            wS.jumpTo(Math.max(dp(2), idleW() * (1f - p)));
-                            wS.setTarget(0f);
-                            wS.kick(-Math.min(400f, Math.max(0f, inwardV)));
+                            eng.wS.jumpTo(Math.max(dp(2), idleW() * (1f - p)));
+                            eng.wS.setTarget(0f);
+                            eng.wS.kick(-Math.min(400f, Math.max(0f, inwardV)));
                         }
                     } else {
                         // 未达阈值：从当前宽度平滑回弹，不骤缩成窄条、不猛弹，避免「卡一下又弹回」
-                        applyCloseSprings();
+                        eng.beginClose();
                         retargetAll();
                         float baseW = expanded ? curW : idleW();
-                        wS.jumpTo(Math.max(dp(8), baseW * (1f - p)));
-                        wS.setTarget(baseW);
-                        wS.kick(dir * dp(45));
-                        hS.jumpTo(curH * (1f + 0.12f * p * (1f - 0.35f * p)));
-                        hS.setTarget(expanded ? curH : idleH());
-                        aS.jumpTo(Math.max(0.02f, 1f - fadeAtRelease));
-                        aS.setTarget(1f);
+                        eng.wS.jumpTo(Math.max(dp(8), baseW * (1f - p)));
+                        eng.wS.setTarget(baseW);
+                        eng.wS.kick(dir * dp(45));
+                        eng.hS.jumpTo(curH * (1f + 0.12f * p * (1f - 0.35f * p)));
+                        eng.hS.setTarget(expanded ? curH : idleH());
+                        eng.aS.jumpTo(Math.max(0.02f, 1f - fadeAtRelease));
+                        eng.aS.setTarget(1f);
                     }
                     startLoop();
                     lastTapTime = 0;
@@ -3071,8 +2981,8 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (expanded) {
                     if (pressedAny) {
-                        pressS.retarget(1f, dp(90));
-                        bumpS.retarget(1f, dp(70));
+                        eng.pressS.retarget(1f, dp(90));
+                        eng.bumpS.retarget(1f, dp(70));
                         startLoop();
                         if (pressedIdx >= 0 && st.hapticsEnabled()) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -3166,12 +3076,12 @@ public class IslandView extends View implements IslandController.Host {
         else if (act == 2) IslandActions.openForegroundApp();
         else if (act == 3) IslandActions.lockScreen();
         else if (act == 0) {
-            applyHideSprings();
+            eng.beginHide();
             hideAnimating = true;
             expanded = false;
             ui.removeCallbacks(autoCollapseRun);
-            wS.setTarget(0f);
-            aS.setTarget(0f);
+            eng.wS.setTarget(0f);
+            eng.aS.setTarget(0f);
             if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
             startLoop();
         }
@@ -3196,7 +3106,7 @@ public class IslandView extends View implements IslandController.Host {
     // ================= 对外 =================
 
     public void expand() {
-        applyOpenSprings();
+        eng.beginOpen();
         IslandActions.cancelTransientRestore();
         if (ctl.state == IslandController.ST_NONE) ctl.setState(IslandController.ST_QUICK, 0);
         expanded = true;
@@ -3209,7 +3119,7 @@ public class IslandView extends View implements IslandController.Host {
     public void collapse() { collapse(true); }
 
     private void collapse(boolean haptic) {
-        applyCloseSprings();
+        eng.beginClose();
         expanded = false;
         pressedIdx = -1;
         seekDrag = false;
@@ -3222,12 +3132,12 @@ public class IslandView extends View implements IslandController.Host {
             IslandActions.restoreBase();
         }
         retargetAll();
-        wS.kick(-dp(8));         // 收起从容，不产生来回抽搐
+        eng.wS.kick(-dp(8));         // 收起从容，不产生来回抽搐
         if (haptic && st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     public void openQuick() {
-        applyOpenSprings();
+        eng.beginOpen();
         IslandActions.cancelTransientRestore();
         expanded = true;
         ctl.setState(IslandController.ST_QUICK, 0);
@@ -3238,7 +3148,7 @@ public class IslandView extends View implements IslandController.Host {
     public void notifyPeek() {
         ui.post(new Runnable() { @Override public void run() {
             if (!expanded) {
-                hS.kick(dp(2.5f));
+                eng.hS.kick(dp(2.5f));
                 scheduleAutoCollapse();
             }
         }});
@@ -3292,22 +3202,22 @@ public class IslandView extends View implements IslandController.Host {
 
     float debugCurW() { return curW; }
 
-    float debugTargetW() { return (float) wS.target; }
+    float debugTargetW() { return (float) eng.wS.target; }
 
-    float debugAlpha() { return (float) aS.position; }
+    float debugAlpha() { return (float) eng.aS.position; }
 
     boolean debugExpanded() { return expanded; }
 
-    boolean debugSettled() { return wS.isSettled() && hS.isSettled() && rS.isSettled(); }
+    boolean debugSettled() { return eng.wS.isSettled() && eng.hS.isSettled() && eng.rS.isSettled(); }
 
     void debugSettle() {
-        wS.jumpTo(wS.target); hS.jumpTo(hS.target); rS.jumpTo(rS.target);
-        aS.jumpTo(aS.target); cS.jumpTo(cS.target); eS.jumpTo(eS.target);
-        xS.jumpTo(xS.target);
-        curW = (float) wS.position;
-        curH = (float) hS.position;
-        curR = (float) rS.position;
-        pillCx = (float) xS.position;
+        eng.wS.jumpTo(eng.wS.target); eng.hS.jumpTo(eng.hS.target); eng.rS.jumpTo(eng.rS.target);
+        eng.aS.jumpTo(eng.aS.target); eng.cS.jumpTo(eng.cS.target); eng.eS.jumpTo(eng.eS.target);
+        eng.xS.jumpTo(eng.xS.target);
+        curW = (float) eng.wS.position;
+        curH = (float) eng.hS.position;
+        curR = (float) eng.rS.position;
+        pillCx = (float) eng.xS.position;
         pillTop = computePillTop();
         invalidate();
     }
