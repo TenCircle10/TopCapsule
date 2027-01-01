@@ -42,6 +42,9 @@ public class Lyrics {
     public static volatile long[] times = null;
     /** 逐字高亮时间戳：与 lines 平行，每行每个字符的开始时间（ms） */
     public static volatile long[][] wordTimes = null;
+    /** 与 lines 平行的译文（仅展开卡片显示；无译文时为 null） */
+    public static volatile String[] translations = null;
+    private static final String TRANS_MARK = "\n<<<TOP_CAPSULE_TRANS>>>\n";
     /** 当前歌曲标识，用于判断是否需要重新拉取 */
     public static volatile String key = null;
     /** 0=空闲 1=匹配中 2=已拿到 3=确认没有 */
@@ -99,6 +102,7 @@ public class Lyrics {
             lines = hit.lines;
             times = hit.times;
             wordTimes = hit.words;
+            translations = hit.trans;
             status = 2;
             IslandController.get().notifyChanged();
             return;
@@ -148,6 +152,7 @@ public class Lyrics {
         lines = null;
         times = null;
         wordTimes = null;
+        translations = null;
         status = 0;
         failKey = null;
         failAt = 0;
@@ -182,6 +187,7 @@ public class Lyrics {
         lines = ls;
         times = tm;
         wordTimes = synthesizeWords(ls, tm);
+        translations = null;
         status = 2;
         failKey = null;
         failAt = 0;
@@ -194,17 +200,17 @@ public class Lyrics {
                 String lrc = readCache(k);
                 if (lrc == null && prefs.onlineLyrics()) lrc = fetch(k, title, artist, album, durationMs);
                 if (lrc == null) {
-                    publish(k, null, null, null);
+                    publish(k, null, null, null, null);
                     scheduleRetry(k, title, artist, album, durationMs);
                     return;
                 }
                 final Parsed p = parse(lrc, durationMs);
                 if (p == null || p.lines.length == 0) {
-                    publish(k, null, null, null);
+                    publish(k, null, null, null, null);
                     scheduleRetry(k, title, artist, album, durationMs);
                     return;
                 }
-                publish(k, p.lines, p.times, p.words);
+                publish(k, p.lines, p.times, p.words, p.trans);
             }
         }, "lyrics").start();
     }
@@ -224,13 +230,14 @@ public class Lyrics {
     }
 
     private static void publish(final String k, final String[] ls, final long[] ts,
-                                final long[][] wts) {
+                                final long[][] wts, final String[] tls) {
         // 先写状态字段（volatile），再通知重绘：即使主线程一时间忙，
         // 下一帧绘制也能直接拿到歌词，不会出现「已经拿到却还显示暂无歌词」。
         if (!k.equals(key)) return;
         lines = ls;
         times = ts;
         wordTimes = wts != null ? wts : synthesizeWords(ls, ts);
+        translations = tls;
         if (ls == null) {
             status = 3;
             // 关键：不清 key。清了的话播放器下一次状态回调会重新走一遍
@@ -244,6 +251,8 @@ public class Lyrics {
             Parsed p = new Parsed();
             p.lines = ls;
             p.times = ts;
+            p.words = wts;
+            p.trans = tls;
             synchronized (mem) { mem.put(k, p); }
         }
         h.post(new Runnable() {
@@ -363,6 +372,9 @@ public class Lyrics {
         JSONObject lrcObj = lo.optJSONObject("lrc");
         String s = lrcObj == null ? null : lrcObj.optString("lyric", null);
         if (s == null || s.trim().isEmpty() || "null".equals(s)) return null;
+        JSONObject tObj = lo.optJSONObject("tlyric");
+        String tr = tObj == null ? null : tObj.optString("lyric", null);
+        if (tr != null && !tr.trim().isEmpty() && !"null".equals(tr)) return s + TRANS_MARK + tr;
         return s;
     }
 
@@ -488,9 +500,40 @@ public class Lyrics {
         public String[] lines;
         public long[] times;
         public long[][] words;
+        public String[] trans;
     }
 
     public static Parsed parse(String raw, long durationMs) {
+        String transRaw = null;
+        if (raw != null && raw.contains(TRANS_MARK.trim())) {
+            int cut = raw.indexOf(TRANS_MARK.trim());
+            transRaw = raw.substring(cut + TRANS_MARK.trim().length());
+            raw = raw.substring(0, cut);
+        }
+        Parsed p = parseLrc(raw, durationMs);
+        if (p == null) return null;
+        if (transRaw != null) {
+            Parsed tp = parseLrc(transRaw, durationMs);
+            if (tp != null && tp.lines != null) p.trans = alignTranslation(p.times, tp.times, tp.lines);
+        }
+        return p;
+    }
+
+    /** 按时间戳把译文对齐到原歌词行 */
+    private static String[] alignTranslation(long[] base, long[] tTimes, String[] tLines) {
+        String[] out = new String[base.length];
+        int j = 0;
+        for (int i = 0; i < base.length; i++) {
+            while (j < tTimes.length && tTimes[j] <= base[i] + 150) j++;
+            if (j > 0 && j - 1 < tLines.length) {
+                String v = tLines[j - 1];
+                out[i] = v == null || v.isEmpty() ? null : v;
+            }
+        }
+        return out;
+    }
+
+    private static Parsed parseLrc(String raw, long durationMs) {
         List<long[]> ts = new ArrayList<>();
         List<String> tx = new ArrayList<>();
         List<long[]> wordsByLine = new ArrayList<>();

@@ -171,6 +171,9 @@ public final class Loc {
         p("分享", "Share");
         p("复制", "Copy");
         p("关闭", "Close");
+        p("歌词行数", "Lyric lines");
+        p("单行", "Single line");
+        p("多行（上下句虚化）", "Multiple lines (blurred neighbors)");
         p("‹ 返回", "‹ Back");
         p("设置分类", "Categories");
         p("权限与后台", "Permissions & Background");

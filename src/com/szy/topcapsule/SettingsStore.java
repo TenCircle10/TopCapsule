@@ -95,6 +95,16 @@ public class SettingsStore {
     /** 歌词（离线缓存 + 在线拉取） */
     public boolean lyricsEnabled()     { return sp.getBoolean("lyrics", true); }
     public boolean onlineLyrics()      { return sp.getBoolean("online_lyrics", true); }
+    /** 展开卡片显示译文（收起态只显示原歌词） */
+    public boolean lyricsTranslation() { return sp.getBoolean("lyrics_translation", true); }
+    /** 歌词行数：0 单行  1 多行（上下句虚化） */
+    public int lyricsLines() {
+        int v = sp.getInt("lyrics_lines", 0);
+        return v < 0 || v > 1 ? 0 : v;
+    }
+    public void setLyricsLines(int v) { sp.edit().putInt("lyrics_lines", v).apply(); }
+    /** 歌词字号 0.8~1.4 */
+    public float lyricsFontScale()     { return clamp(sp.getFloat("lyrics_font_scale", 1f), 0.8f, 1.4f); }
 
     /** 空闲胶囊显示时钟 / 日期 */
     public boolean clockEnabled()      { return sp.getBoolean("clock", true); }

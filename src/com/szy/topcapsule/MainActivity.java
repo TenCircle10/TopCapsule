@@ -230,7 +230,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isPercentKey(String key) {
-        return "width_scale".equals(key) || "bg_alpha".equals(key)
+        return "lyrics_font_scale".equals(key) || "width_scale".equals(key) || "bg_alpha".equals(key)
                 || "radius_scale".equals(key) || "font_scale".equals(key)
                 || "height_scale".equals(key)
                 || "lg_intensity".equals(key) || "lg_speed".equals(key);
@@ -242,6 +242,7 @@ public class MainActivity extends Activity {
         if ("radius_scale".equals(key)) return st.radiusScale() * 100f;
         if ("font_scale".equals(key)) return st.fontScale() * 100f;
         if ("height_scale".equals(key)) return st.heightScale() * 100f;
+        if ("lyrics_font_scale".equals(key)) return st.lyricsFontScale() * 100f;
         if ("lg_intensity".equals(key)) return st.lgIntensity() * 100f;
         if ("lg_speed".equals(key)) return st.lgSpeed() * 100f;
         if ("offset_y".equals(key)) return st.offsetY();
@@ -764,8 +765,32 @@ public class MainActivity extends Activity {
                 iosSwitch("music", true), null);
         addRow(musicCard, "歌词", "封面右侧滚动显示，上下句模糊",
                 iosSwitch("lyrics", true), null);
-        addRow(musicCard, "在线歌词", "LRCLIB 匹配 + 本地缓存，关闭后只用缓存",
+        addRow(musicCard, "在线歌词", "LRCLIB / 网易云并发匹配 + 本地缓存，关闭后只用缓存",
                 iosSwitch("online_lyrics", true), null);
+        addRow(musicCard, "展开显示译文", "收起时只显示原歌词，展开后附加译文（需歌词源提供）",
+                iosSwitch("lyrics_translation", true), null);
+        final String[] lyricLineOpts = {"单行", "多行（上下句虚化）"};
+        addRow(musicCard, "歌词行数", lyricLineOpts[st.lyricsLines()], chevron(),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final String[] labels = new String[lyricLineOpts.length];
+                        for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, lyricLineOpts[i]);
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(Loc.t(MainActivity.this, "歌词行数"))
+                                .setSingleChoiceItems(labels, st.lyricsLines(),
+                                        new DialogInterface.OnClickListener() {
+                                            @Override public void onClick(DialogInterface d, int which) {
+                                                st.setLyricsLines(which);
+                                                d.dismiss();
+                                                IslandController.get().notifyChanged();
+                                                recreate();
+                                            }
+                                        })
+                                .setNegativeButton(Loc.t(MainActivity.this, "取消"), null)
+                                .show();
+                    }
+                });
+        addSliderRow(musicCard, "歌词字号", "lyrics_font_scale", 80, 140, "%");
         addRow(musicCard, "模拟播放（带封面与歌词）", "无需播放器，立即查看完整音乐胶囊",
                 chevron(), new View.OnClickListener() { @Override public void onClick(View v) {
                     if (!ensureService()) return;
