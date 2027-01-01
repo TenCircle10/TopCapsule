@@ -1,0 +1,407 @@
+package com.szy.topcapsule;
+
+import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.graphics.Rect;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.DisplayCutout;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.WindowManager.LayoutParams;
+import android.view.accessibility.AccessibilityEvent;
+
+/**
+ * 无障碍悬浮层（唯一常驻组件）：
+ * 用 TYPE_ACCESSIBILITY_OVERLAY 在顶部绘制胶囊；同时监听窗口切换事件，
+ * 只取前台应用包名用于「在哪些应用上显示 / 隐藏」的过滤，不读取屏幕内容。
+ */
+public class IslandAccessibilityService extends AccessibilityService implements IslandView.WindowHost {
+
+    private static final String TAG = "TopCapsuleA11y";
+    private static volatile IslandAccessibilityService sInstance;
+
+    private WindowManager wm;
+    private IslandView islandView;
+    private TouchShield touchView;
+    private LayoutParams lp;
+    private LayoutParams tlp;
+    private int paintW, paintH;
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private SettingsStore st;
+
+    private float cutCx, cutTop, cutW, cutH;
+    private boolean hasCut = false;
+    private int statusBarH = 0;
+    private boolean registered = false;
+    private String imePkg = "";
+
+    public static boolean isConnected() { return sInstance != null; }
+
+    @Override
+    protected void onServiceConnected() {
+        super.onServiceConnected();
+        sInstance = this;
+        st = new SettingsStore(this);
+        IslandActions.init(this);
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        try {
+            String ime = Settings.Secure.getString(getContentResolver(),
+                    Settings.Secure.DEFAULT_INPUT_METHOD);
+            if (ime != null && ime.contains("/")) imePkg = ime.substring(0, ime.indexOf('/'));
+        } catch (Throwable ignored) {}
+        addIsland();
+        registerReceivers();
+        Log.i(TAG, "connected");
+    }
+
+    @Override public void onInterrupt() {}
+
+    @Override public void onDestroy() {
+        removeIsland();
+        unregisterReceivers();
+        sInstance = null;
+        super.onDestroy();
+    }
+
+    @Override public boolean onUnbind(Intent intent) {
+        removeIsland();
+        unregisterReceivers();
+        sInstance = null;
+        return super.onUnbind(intent);
+    }
+
+    // ================= 前台应用跟踪 =================
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null) return;
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        try {
+            CharSequence cs = event.getPackageName();
+            if (cs == null) return;
+            String pkg = cs.toString();
+            if (pkg.isEmpty() || pkg.equals(getPackageName())
+                    || pkg.equals("com.android.systemui") || pkg.equals("android")
+                    || pkg.equals(imePkg)) return;
+            IslandController ctl = IslandController.get();
+            if (!pkg.equals(ctl.foregroundPkg)) {
+                ctl.foregroundPkg = pkg;
+                ctl.notifyChanged();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    // ================= 悬浮窗 =================
+
+    private void addIsland() {
+        if (islandView != null && touchView != null) return;
+        removeIsland();
+        try {
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            paintW = sw;
+            paintH = Math.min(sh, (int) Math.ceil(dp(420)));
+
+            islandView = new IslandView(this, this);
+            islandView.setWindowWidth(paintW);
+
+            lp = new LayoutParams();
+            lp.type = LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
+            lp.flags = LayoutParams.FLAG_NOT_FOCUSABLE
+                    | LayoutParams.FLAG_NOT_TOUCHABLE
+                    | LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    | LayoutParams.FLAG_HARDWARE_ACCELERATED;
+            lp.format = android.graphics.PixelFormat.TRANSLUCENT;
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.width = paintW; lp.height = paintH; lp.x = 0; lp.y = 0;
+            wm.addView(islandView, lp);
+
+            touchView = new TouchShield(this, islandView);
+            tlp = new LayoutParams();
+            tlp.type = LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
+            tlp.flags = LayoutParams.FLAG_NOT_FOCUSABLE
+                    | LayoutParams.FLAG_NOT_TOUCH_MODAL
+                    | LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    | LayoutParams.FLAG_HARDWARE_ACCELERATED
+                    | LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+            tlp.format = android.graphics.PixelFormat.TRANSLUCENT;
+            tlp.gravity = Gravity.TOP | Gravity.START;
+            tlp.width = 1; tlp.height = 1; tlp.x = -20; tlp.y = -20;
+            wm.addView(touchView, tlp);
+
+            measureCutout();
+            h.postDelayed(new Runnable() { public void run() { measureCutout(); } }, 400);
+        } catch (Throwable t) {
+            Log.e(TAG, "addView failed", t);
+            islandView = null;
+            touchView = null;
+        }
+    }
+
+    /** 透明手势层：把触摸平移到绘制层的坐标系再转交。 */
+    static class TouchShield extends android.view.View {
+        private final IslandView target;
+        private int ox, oy;
+
+        TouchShield(Context c, IslandView t) {
+            super(c);
+            target = t;
+            setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        }
+
+        void setOrigin(int x, int y) { ox = x; oy = y; }
+
+        @Override public boolean onTouchEvent(MotionEvent ev) {
+            if (target == null) return false;
+            MotionEvent m = MotionEvent.obtain(ev);
+            m.offsetLocation(ox, oy);
+            try {
+                return target.onTouchEvent(m);
+            } catch (Throwable t) {
+                return false;
+            } finally {
+                m.recycle();
+            }
+        }
+    }
+
+    private void removeIsland() {
+        if (islandView != null) {
+            if (IslandController.get().host == islandView) IslandController.get().host = null;
+            try { wm.removeView(islandView); } catch (Throwable ignored) {}
+            islandView = null;
+        }
+        if (touchView != null) {
+            try { wm.removeView(touchView); } catch (Throwable ignored) {}
+            touchView = null;
+        }
+    }
+
+    /**
+     * 读取状态栏高度与「顶部居中的挖孔/刘海」坐标。
+     * 左上角的小孔不跟随：只接受位于屏幕水平中部附近的挖孔。
+     */
+    private void measureCutout() {
+        if (islandView == null) return;
+        try {
+            WindowInsets insets = islandView.getRootWindowInsets();
+            hasCut = false;
+            statusBarH = 0;
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            if (insets != null) {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    statusBarH = insets.getInsets(WindowInsets.Type.statusBars()).top;
+                } else {
+                    statusBarH = insets.getStableInsetTop();
+                }
+            }
+            if (insets != null) {
+                DisplayCutout cut = insets.getDisplayCutout();
+                if (cut != null && !cut.getBoundingRects().isEmpty()) {
+                    Rect best = null;
+                    for (Rect r : cut.getBoundingRects()) {
+                        if (r.width() <= 0 || r.height() <= 0) continue;
+                        boolean centered = Math.abs(r.centerX() - sw / 2f) <= sw * 0.22f;
+                        if (!centered) continue;
+                        if (best == null || r.top < best.top) best = r;
+                    }
+                    if (best != null) {
+                        hasCut = true;
+                        cutW = best.width();
+                        cutH = best.height();
+                        cutCx = best.centerX();
+                        cutTop = best.top;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (islandView != null) islandView.onScreenChanged();
+    }
+
+    public static void refreshPosition() {
+        IslandAccessibilityService s = sInstance;
+        if (s != null) {
+            s.measureCutout();
+            s.applyPosition();
+        }
+    }
+
+    public static void refreshVisibility() {
+        IslandAccessibilityService s = sInstance;
+        if (s != null && s.islandView != null) s.islandView.onScreenChanged();
+    }
+
+    /** 无障碍全局动作：锁屏（Android 9+） */
+    public static void lockScreen() {
+        IslandAccessibilityService s = sInstance;
+        if (s == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyPosition() {
+        if (lp == null || islandView == null) return;
+        try {
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            int sh = getResources().getDisplayMetrics().heightPixels;
+            paintW = sw;
+            paintH = Math.min(sh, (int) Math.ceil(dp(420)));
+            lp.width = paintW; lp.height = paintH; lp.x = 0; lp.y = 0;
+            islandView.setWindowWidth(paintW);
+            wm.updateViewLayout(islandView, lp);
+        } catch (Throwable ignored) {}
+    }
+
+    // ================= IslandView.WindowHost =================
+
+    @Override public float getCutoutCenterX() { return cutCx; }
+    @Override public float getCutoutTop() { return cutTop; }
+    @Override public float getCutoutWidth() { return cutW; }
+    @Override public float getCutoutHeight() { return cutH; }
+    @Override public boolean hasCutout() { return hasCut; }
+    @Override public int getStatusBarHeight() { return statusBarH; }
+
+    @Override public void openNotificationShade() {
+        try { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); } catch (Throwable ignored) {}
+    }
+
+    @Override public void lockScreenAction() { lockScreen(); }
+
+    @Override public boolean isScreenOn() {
+        try {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Throwable t) { return true; }
+    }
+
+    @Override
+    public void onContentFrame(float left, float top, float w, float h) {
+        if (tlp == null || touchView == null) return;
+        int wi = Math.round(w);
+        int hi = Math.round(h);
+        // 不可见时把热区挪出屏幕，免得透明热区挡住点击
+        int xi = wi > 0 ? Math.round(left) : -20;
+        int yi = hi > 0 ? Math.round(top) : -20;
+        if (wi <= 0) { wi = 1; hi = 1; }
+        if (wi == tlp.width && hi == tlp.height && xi == tlp.x && yi == tlp.y) return;
+        try {
+            tlp.width = wi;
+            tlp.height = hi;
+            tlp.x = xi;
+            tlp.y = yi;
+            touchView.setOrigin(xi, yi);
+            wm.updateViewLayout(touchView, tlp);
+        } catch (Throwable ignored) {}
+    }
+
+    private float dp(float v) { return v * getResources().getDisplayMetrics().density; }
+
+    // ================= 系统事件 =================
+
+    private void registerReceivers() {
+        if (registered) return;
+        registered = true;
+        try {
+            registerReceiver(batteryR, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            IntentFilter sf = new IntentFilter();
+            sf.addAction(Intent.ACTION_SCREEN_ON);
+            sf.addAction(Intent.ACTION_SCREEN_OFF);
+            registerReceiver(screenR, sf);
+            registerReceiver(headsetR, new IntentFilter(Intent.ACTION_HEADSET_PLUG));
+            IntentFilter vf = new IntentFilter();
+            vf.addAction("android.media.VOLUME_CHANGED_ACTION");
+            vf.addAction(AudioManager.RINGER_MODE_CHANGED_ACTION);
+            registerReceiver(volumeR, vf);
+        } catch (Throwable t) {
+            Log.w(TAG, "registerReceivers", t);
+        }
+        try {
+            Intent b = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (b != null) onBattery(b);
+        } catch (Throwable ignored) {}
+    }
+
+    private void unregisterReceivers() {
+        if (!registered) return;
+        registered = false;
+        for (BroadcastReceiver r : new BroadcastReceiver[]{batteryR, screenR, headsetR, volumeR}) {
+            try { unregisterReceiver(r); } catch (Throwable ignored) {}
+        }
+    }
+
+    private final BroadcastReceiver batteryR = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { onBattery(i); }
+    };
+
+    private final BroadcastReceiver screenR = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (islandView != null) islandView.onScreenChanged();
+        }
+    };
+
+    private final BroadcastReceiver headsetR = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            try {
+                if (st.headsetEnabled() && Intent.ACTION_HEADSET_PLUG.equals(i.getAction())
+                        && i.getIntExtra("state", 0) == 1) {
+                    IslandActions.showTransient(IslandController.ST_HEADSET, 3000);
+                }
+            } catch (Throwable ignored) {}
+        }
+    };
+
+    private final BroadcastReceiver volumeR = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            try {
+                if (i == null || !st.volumeEnabled()) return;
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return;
+                int mode = am.getRingerMode();
+                boolean changed = mode != IslandController.get().ringerMode;
+                IslandController.get().ringerMode = mode;
+                if ("android.media.VOLUME_CHANGED_ACTION".equals(i.getAction())) {
+                    IslandController.get().volumeLevel = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                    IslandController.get().volumeMax = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                }
+                if (changed) IslandActions.showTransient(IslandController.ST_VOLUME, 2200);
+            } catch (Throwable ignored) {}
+        }
+    };
+
+    private void onBattery(Intent i) {
+        try {
+            if (st != null && !st.chargingEnabled()) return;
+            IslandController ct = IslandController.get();
+            int status = i.getIntExtra("status", -1);
+            boolean nowCharging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
+                    || status == android.os.BatteryManager.BATTERY_STATUS_FULL;
+            int level = i.getIntExtra("level", -1);
+            int scale = i.getIntExtra("scale", 100);
+            ct.batteryLevel = scale > 0 ? level * 100 / scale : level;
+            int volt = i.getIntExtra("voltage", 0);
+            ct.fastCharge = nowCharging && volt >= 9000;
+            if (nowCharging && !ct.charging) {
+                IslandActions.beginCharging();
+            } else if (!nowCharging && ct.charging) {
+                IslandActions.endCharging();
+            } else {
+                ct.charging = nowCharging;
+            }
+        } catch (Throwable ignored) {}
+    }
+}

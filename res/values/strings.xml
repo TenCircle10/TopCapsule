@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">顶栏胶囊</string>
+    <string name="service_notif_label">顶栏胶囊 · 通知与媒体</string>
+    <string name="accessibility_desc">顶栏胶囊使用无障碍悬浮窗在状态栏区域绘制一枚小胶囊。本服务仅用于绘制悬浮层与识别当前前台应用包名，不读取屏幕内容，不收集任何数据。</string>
+</resources>

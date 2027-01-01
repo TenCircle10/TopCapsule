@@ -1,0 +1,213 @@
+package com.szy.topcapsule;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Set;
+
+/** 全局设置存取。 */
+public class SettingsStore {
+    private static final String P = "capsule_prefs";
+    public static final String SELF_PKG = "com.szy.topcapsule";
+
+    /** 外观主题 */
+    public static final int THEME_DARK = 0;
+    public static final int THEME_LIGHT = 1;
+    public static final int THEME_GLASS = 2;
+    public static final int THEME_ART = 3;
+
+    /** 应用过滤模式 */
+    public static final int FILTER_OFF = 0;
+    public static final int FILTER_WHITELIST = 1;
+    public static final int FILTER_BLACKLIST = 2;
+
+    /** 手势动作 */
+    public static final int GESTURE_DEFAULT = 0;
+    public static final int GESTURE_QUICK = 1;
+    public static final int GESTURE_LOCK = 2;
+    public static final int GESTURE_NONE = 3;
+
+    public final SharedPreferences sp;
+
+    public SettingsStore(Context c) {
+        sp = c.getApplicationContext().getSharedPreferences(P, Context.MODE_PRIVATE);
+    }
+
+    public boolean musicEnabled()      { return sp.getBoolean("music", true); }
+    public boolean chargingEnabled()   { return sp.getBoolean("charging", true); }
+    public boolean timerEnabled()      { return sp.getBoolean("timer", true); }
+    public boolean notifEnabled()      { return sp.getBoolean("notif", true); }
+    public boolean headsetEnabled()    { return sp.getBoolean("headset", true); }
+    public boolean volumeEnabled()     { return sp.getBoolean("volume", true); }
+    /** 常驻显示（默认）：空闲也留一枚小胶囊 */
+    public boolean alwaysOn()          { return sp.getBoolean("always_on", true); }
+    public boolean idleVisible()       { return alwaysOn(); }
+    /** 空闲胶囊与快捷面板用「底层封面」作背景 */
+    public boolean idleCover()         { return sp.getBoolean("idle_cover", true); }
+    public boolean hapticsEnabled()    { return sp.getBoolean("haptics", true); }
+    public boolean landscapeHide()     { return sp.getBoolean("landscape_hide", false); }
+
+    /** 歌词（离线缓存 + 在线拉取） */
+    public boolean lyricsEnabled()     { return sp.getBoolean("lyrics", true); }
+    public boolean onlineLyrics()      { return sp.getBoolean("online_lyrics", true); }
+
+    /** 空闲胶囊显示时钟 / 日期 */
+    public boolean clockEnabled()      { return sp.getBoolean("clock", true); }
+    public boolean clockDate()         { return sp.getBoolean("clock_date", false); }
+
+    // ---------- 位置与尺寸（范围放宽，可为负） ----------
+    public float offsetY()   { return sp.getFloat("offset_y", 0f); }
+    public float offsetX()   { return sp.getFloat("offset_x", 0f); }
+    public float widthScale(){ return clamp(sp.getFloat("width_scale", 1f), 0.4f, 3f); }
+    /** 背景不透明度 0.35~1.0 */
+    public float bgAlpha()   { return clamp(sp.getFloat("bg_alpha", 0.92f), 0.35f, 1f); }
+    /** 圆角缩放 0.4~1.6 */
+    public float radiusScale() { return clamp(sp.getFloat("radius_scale", 1f), 0.4f, 1.6f); }
+    /** 字号缩放 0.85~1.25 */
+    public float fontScale() { return clamp(sp.getFloat("font_scale", 1f), 0.85f, 1.25f); }
+
+    // ---------- 外观配色 ----------
+    /** 强调色（快捷面板按钮、进度条等） */
+    public int accentColor() { return sp.getInt("accent_color", 0xFF0A84FF); }
+
+    // ---------- 手势 / 唤出方式 ----------
+    /** 单击胶囊：0 默认（展开当前卡片/空闲时打开快捷面板） 1 总是快捷面板 2 锁屏 3 无动作 */
+    public int gestureClick() { return sp.getInt("gesture_click", GESTURE_DEFAULT); }
+    /** 双击胶囊：0 锁屏 1 快捷面板 2 无动作 */
+    public int gestureDouble() { return sp.getInt("gesture_double", GESTURE_LOCK); }
+    /** 长按胶囊：0 默认 1 快捷面板 2 锁屏 3 无动作 */
+    public int gestureLong() { return sp.getInt("gesture_long", GESTURE_DEFAULT); }
+
+    public void putGesture(String key, int v) { sp.edit().putInt(key, v).apply(); }
+    public void putAccent(int color) { sp.edit().putInt("accent_color", color).apply(); }
+
+    // ---------- 应用显示范围过滤（胶囊在哪些应用上显示） ----------
+    public int appFilterMode() { return sp.getInt("app_filter_mode", FILTER_OFF); }
+    public void setAppFilterMode(int m) { sp.edit().putInt("app_filter_mode", m).apply(); }
+
+    private String filterKey() {
+        return appFilterMode() == FILTER_WHITELIST ? "filter_whitelist" : "filter_blacklist";
+    }
+
+    private Set<String> filterSet() {
+        Set<String> s = sp.getStringSet(filterKey(), null);
+        return s == null ? new HashSet<String>() : new HashSet<String>(s);
+    }
+
+    public boolean inFilterSet(String pkg) {
+        return pkg != null && filterSet().contains(pkg);
+    }
+
+    public void setFilterPkg(String pkg, boolean on) {
+        if (pkg == null || appFilterMode() == FILTER_OFF) return;
+        Set<String> s = filterSet();
+        if (on) s.add(pkg); else s.remove(pkg);
+        sp.edit().putStringSet(filterKey(), s).apply();
+    }
+
+    public void clearFilterSet() { sp.edit().remove(filterKey()).apply(); }
+
+    /** 当前前台应用是否应当隐藏胶囊 */
+    public boolean isCapsuleHiddenIn(String pkg) {
+        int mode = appFilterMode();
+        if (mode == FILTER_OFF || pkg == null || pkg.isEmpty()) return false;
+        if (SELF_PKG.equals(pkg)) return false;
+        boolean in = filterSet().contains(pkg);
+        return mode == FILTER_WHITELIST ? !in : in;
+    }
+
+    // ---------- 通知过滤与勿扰时段 ----------
+    public boolean dndEnabled() { return sp.getBoolean("dnd_enabled", false); }
+    public int dndStartMin() { return sp.getInt("dnd_start", 23 * 60); }
+    public int dndEndMin() { return sp.getInt("dnd_end", 7 * 60); }
+
+    public void setDnd(int startMin, int endMin) {
+        sp.edit().putInt("dnd_start", startMin).putInt("dnd_end", endMin).apply();
+    }
+
+    public void putFlag(String key, boolean v) { sp.edit().putBoolean(key, v).apply(); }
+
+    /** 当前是否处于免打扰时段（支持跨零点） */
+    public boolean inDndWindow() {
+        if (!dndEnabled()) return false;
+        Calendar cal = Calendar.getInstance();
+        int now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        int s = dndStartMin(), e = dndEndMin();
+        if (s == e) return false;
+        if (s < e) return now >= s && now < e;
+        return now >= s || now < e;   // 跨零点，例如 23:00 → 07:00
+    }
+
+    private Set<String> notifBlockedSet() {
+        Set<String> s = sp.getStringSet("notif_blocked", null);
+        return s == null ? new HashSet<String>() : new HashSet<String>(s);
+    }
+
+    public boolean notifAllowed(String pkg) {
+        return pkg != null && !notifBlockedSet().contains(pkg);
+    }
+
+    public void setNotifAllowed(String pkg, boolean allowed) {
+        if (pkg == null) return;
+        Set<String> s = notifBlockedSet();
+        if (allowed) s.remove(pkg); else s.add(pkg);
+        sp.edit().putStringSet("notif_blocked", s).apply();
+    }
+
+    /** 记录曾经弹出过通知的应用，供设置页展示 */
+    public void recordNotifApp(String pkg, String label) {
+        try {
+            JSONObject o = seenNotifApps();
+            if (o.has(pkg)) return;
+            o.put(pkg, label == null ? pkg : label);
+            sp.edit().putString("notif_apps", o.toString()).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    private JSONObject seenNotifApps() {
+        try {
+            return new JSONObject(sp.getString("notif_apps", "{}"));
+        } catch (Throwable t) {
+            return new JSONObject();
+        }
+    }
+
+    /** 返回 [pkg, label] 列表，按应用名排序 */
+    public List<String[]> notifAppList() {
+        List<String[]> out = new ArrayList<>();
+        try {
+            JSONObject o = seenNotifApps();
+            Iterator<String> it = o.keys();
+            while (it.hasNext()) {
+                String pkg = it.next();
+                out.add(new String[]{pkg, o.optString(pkg, pkg)});
+            }
+        } catch (Throwable ignored) {}
+        Collections.sort(out, new java.util.Comparator<String[]>() {
+            @Override public int compare(String[] a, String[] b) {
+                return a[1].compareToIgnoreCase(b[1]);
+            }
+        });
+        return out;
+    }
+
+    public int theme() { return sp.getInt("theme", THEME_DARK); }
+    public void putTheme(int t) { sp.edit().putInt("theme", t).apply(); }
+
+    public boolean getBoolean(String k, boolean def) { return sp.getBoolean(k, def); }
+    public void put(String k, boolean v) { sp.edit().putBoolean(k, v).apply(); }
+    public void put(String k, float v)   { sp.edit().putFloat(k, v).apply(); }
+    public void put(String k, int v)     { sp.edit().putInt(k, v).apply(); }
+
+    private static float clamp(float v, float lo, float hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+}
