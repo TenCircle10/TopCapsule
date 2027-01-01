@@ -189,7 +189,12 @@ public class MediaBridge {
                 c.playing = playing;
                 IslandActions.mediaPb = ps;
             }
-            c.appLabel = labelOf(mc.getPackageName());
+            String mpkg = mc.getPackageName();
+            if (!mpkg.equals(c.mediaPkg)) {
+                c.mediaPkg = mpkg;
+                c.mediaActions = null;
+            }
+            c.appLabel = labelOf(mpkg);
             c.demoMode = false;
 
             try { Lyrics.request(c.trackTitle, c.trackArtist, c.trackAlbum, c.songDuration); }
@@ -239,7 +244,10 @@ public class MediaBridge {
         boolean mediaStyle = n.extras.containsKey("android.mediaSession");
         if (!hasToken && !transport && !mediaStyle) return false;
 
+        Notification.Action[] extra = extraActions(n);
         if (cur != null) {
+            // 即使已有媒体会话，也要从通知里捞出自定义按钮（收藏 / 桌面歌词等）与来源包名
+            captureMediaNotification(sbn, n, extra);
             scan();
             IslandController cc = IslandController.get();
             // 会话已给出标题和封面就不再重复解析
@@ -280,6 +288,8 @@ public class MediaBridge {
             c.artFromPlayer = false;
         }
 
+        c.mediaPkg = sbn.getPackageName();
+        c.mediaActions = extra;
         fbPrev = fbToggle = fbNext = null;
         Notification.Action[] acts = n.actions;
         if (acts != null) {
@@ -317,6 +327,52 @@ public class MediaBridge {
         return true;
     }
 
+    /**
+     * 收集媒体通知里除「上一首 / 播放暂停 / 下一首」之外的自定义按钮，
+     * 通用适配网易云「收藏 / 桌面歌词」、QQ 音乐、B 站等任意播放器。
+     */
+    private static Notification.Action[] extraActions(Notification n) {
+        if (n == null || n.actions == null) return null;
+        java.util.ArrayList<Notification.Action> out = new java.util.ArrayList<>();
+        for (Notification.Action a : n.actions) {
+            if (a == null || a.actionIntent == null) continue;
+            String lbl = a.title == null ? "" : a.title.toString().toLowerCase(Locale.ROOT);
+            if (lbl.contains("上一") || lbl.contains("prev") || lbl.contains("下一")
+                    || lbl.contains("next") || lbl.contains("跳过") || lbl.contains("skip")
+                    || lbl.contains("播放") || lbl.contains("暂停") || lbl.contains("继续")
+                    || lbl.contains("play") || lbl.contains("pause") || lbl.contains("停止")
+                    || lbl.contains("stop")) continue;
+            String raw = a.title == null ? "" : a.title.toString().trim();
+            if (raw.isEmpty()) continue;   // 无标题的按钮无法判断语义，不展示
+            out.add(a);
+            if (out.size() >= 3) break;
+        }
+        return out.isEmpty() ? null : out.toArray(new Notification.Action[0]);
+    }
+
+    private static void captureMediaNotification(StatusBarNotification sbn, Notification n,
+                                                 Notification.Action[] extra) {
+        IslandController c = IslandController.get();
+        String pkg = sbn.getPackageName();
+        boolean changed = !pkg.equals(c.mediaPkg);
+        c.mediaPkg = pkg;
+        c.appLabel = labelOf(pkg);
+        Notification.Action[] old = c.mediaActions;
+        boolean same = old == null && extra == null;
+        if (!same && old != null && extra != null && old.length == extra.length) {
+            same = true;
+            for (int i = 0; i < old.length; i++) {
+                if (old[i].actionIntent != extra[i].actionIntent
+                        || !String.valueOf(old[i].title).equals(String.valueOf(extra[i].title))) {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        c.mediaActions = extra;
+        if (changed || !same) c.notifyChanged();
+    }
+
     public static boolean hasSession() { return cur != null; }
 
     public static void fallbackToggle() {
@@ -349,6 +405,8 @@ public class MediaBridge {
         c.trackAlbum = null;
         c.albumArt = null;
         c.artFromPlayer = false;
+        c.mediaPkg = null;
+        c.mediaActions = null;
         c.playing = false;
         c.songDuration = 0;
         c.songPosition = 0;

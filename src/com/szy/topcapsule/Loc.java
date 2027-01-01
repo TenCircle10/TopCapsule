@@ -171,6 +171,44 @@ public final class Loc {
         p("分享", "Share");
         p("复制", "Copy");
         p("关闭", "Close");
+        p("展开背景", "Expanded background");
+        p("仅影响展开后的卡片，收起态仍用主题胶囊底", "Applies to the expanded card; the collapsed pill follows the theme");
+        p("跟随主题", "Follow theme");
+        p("纯色", "Solid color");
+        p("透明（无背景）", "Transparent (no background)");
+        p("纯色背景颜色", "Solid background color");
+        p("选择展开卡片的纯色底色", "Choose a solid color for the expanded card");
+        p("纯黑", "Pure black");
+        p("深空灰", "Space gray");
+        p("石板蓝", "Slate blue");
+        p("午夜紫", "Midnight purple");
+        p("纯白", "Pure white");
+        p("米白", "Warm white");
+        p("浅灰", "Light gray");
+        p("主题蓝", "Accent blue");
+        p("已更新展开背景", "Expanded background updated");
+        p("已更新纯色背景", "Solid background updated");
+        p("允许拖动胶囊", "Allow dragging capsule");
+        p("关闭后胶囊位置固定，只能在设置中调整", "When off, the capsule stays fixed; adjust its position in Settings");
+        p("胶囊高度", "Capsule height");
+        p("胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出。液态玻璃两项仅对该主题生效。",
+                "Capsule height proportionally scales the collapsed pill's text, icons and width. Drag vertically to reposition; swipe horizontally to hide/summon. Liquid glass sliders apply to that theme only.");
+        p("横向滑动：从胶囊左右两侧向中间滑＝隐藏胶囊，从中间向左右两侧滑＝唤出 / 展开卡片（对标小米超级岛）。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。",
+                "Horizontal swipe: swipe inward from either edge to hide the capsule; swipe outward from the center to summon or expand it (HyperOS-style). Lock screen requires Android 9+; swipe down elsewhere on the status bar to open notifications.");
+        p("通知优先级", "Notification priority");
+        p("名单内按名次优先显示，名单外按到达时间先后", "Listed apps show first in order; others follow arrival time");
+        p("添加应用…", "Add app…");
+        p("上移", "Move up");
+        p("下移", "Move down");
+        p("移出名单", "Remove from list");
+        p("已在最前", "Already first");
+        p("已在最后", "Already last");
+        p("已在名单中", "Already in the list");
+        p("已更新通知优先级", "Notification priority updated");
+        p("通用降噪：常驻/前台服务/进度类通知不弹胶囊（Syncthing-Fork、Battery Monitor、F-Droid、番茄钟等）。默认已屏蔽 Syncthing-Fork、Kazumi、F-Droid、KomiStore、Tomato、Legado MD3、XNotes 的通知，可在上方单独恢复。",
+                "General noise reduction: persistent, foreground-service and progress notifications never pop the capsule (Syncthing-Fork, Battery Monitor, F-Droid, Tomato, etc.). Notifications from Syncthing-Fork, Kazumi, F-Droid, KomiStore, Tomato, Legado MD3 and XNotes are muted by default and can be re-enabled above.");
+        p("选择「仅白名单应用显示」或「黑名单应用不显示」后，这里会列出可启动的应用供勾选。默认已把 XNotes 手写笔记加入不显示名单，避免其顶部工具栏与胶囊重叠。",
+                "Choose Whitelist or Blacklist to see installed apps here. XNotes is hidden by default so its top toolbar does not overlap the capsule.");
         p("无法调起分享，请改用复制", "Unable to share; please copy instead");
         p("已复制到剪贴板", "Copied to clipboard");
         p("复制失败", "Copy failed");

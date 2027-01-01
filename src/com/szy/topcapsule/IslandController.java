@@ -58,6 +58,10 @@ public class IslandController {
     public volatile float playbackSpeed = 1f;
     public volatile long songDuration = 0L;     // ms
     public volatile String appLabel = null;
+    /** 当前媒体来源包名（用于显示应用图标、分应用外观） */
+    public volatile String mediaPkg = null;
+    /** 媒体通知上除播放控制外的自定义按钮（如网易云的收藏 / 桌面歌词） */
+    public volatile Notification.Action[] mediaActions = null;
     /** 播放器未提供封面时，用主题色自动生成占位封面 */
     public volatile boolean artFromPlayer = false;
     /** 演示模式：无真实会话时推进进度 */
@@ -88,6 +92,9 @@ public class IslandController {
     public volatile PendingIntent notifIntent = null;
     public volatile Notification.Action[] notifActions = null;
     public volatile int notifAccent = 0xFF0A84FF;
+    /** 当前通知来自哪个包、何时到达（用于优先级与收起态回显） */
+    public volatile String notifPkg = null;
+    public volatile long notifAt = 0L;
 
     // ---- 音量/铃声 ----
     public volatile int ringerMode = 2;

@@ -1,13 +1,19 @@
 package com.szy.topcapsule;
 
 import android.app.Notification;
+import android.app.PendingIntent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Icon;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 通知使用权服务：
@@ -45,6 +51,88 @@ public class IslandNotificationListener extends NotificationListenerService {
         super.onDestroy();
     }
 
+    /** 等待展示的普通通知：高优先级名单插队，名单外按到达时间先后 */
+    private static final class PendingNotif {
+        long at;
+        String pkg, appLabel;
+        CharSequence title, text;
+        Icon icon;
+        Bitmap largeIcon;
+        PendingIntent intent;
+        Notification.Action[] actions;
+        int accent;
+    }
+
+    private final Handler nh = new Handler(Looper.getMainLooper());
+    private final List<PendingNotif> pending = new ArrayList<>();
+    private final Runnable drainRun = new Runnable() {
+        @Override public void run() { drainPending(); }
+    };
+
+    private void scheduleDrain(long delay) {
+        nh.removeCallbacks(drainRun);
+        nh.postDelayed(drainRun, Math.max(120L, delay));
+    }
+
+    /** 当前通知让出胶囊后，按「名单优先级 → 到达时间」取出下一条 */
+    private void drainPending() {
+        IslandController ctl = IslandController.get();
+        long now = System.currentTimeMillis();
+        PendingNotif p = null;
+        SettingsStore st = null;
+        synchronized (pending) {
+            for (int i = pending.size() - 1; i >= 0; i--) {
+                if (now - pending.get(i).at > 90000L) pending.remove(i);
+            }
+            if (ctl.state == IslandController.ST_NOTIF && ctl.stateUntil > now) {
+                scheduleDrain(ctl.stateUntil - now + 60L);
+                return;
+            }
+            if (pending.isEmpty()) return;
+            st = new SettingsStore(this);
+            int best = 0, bestRank = Integer.MAX_VALUE;
+            for (int i = 0; i < pending.size(); i++) {
+                int r = st.notifPriorityRank(pending.get(i).pkg);
+                if (r >= 0) {
+                    if (r < bestRank) { bestRank = r; best = i; }
+                } else if (bestRank == Integer.MAX_VALUE) {
+                    if (pending.get(i).at < pending.get(best).at) best = i;
+                }
+            }
+            p = pending.remove(best);
+        }
+        present(p, st);
+    }
+
+    private void present(PendingNotif p, SettingsStore st) {
+        IslandController ctl = IslandController.get();
+        ctl.notifActions = p.actions;
+        ctl.notifTitle = p.title;
+        ctl.notifText = p.text == null ? "" : p.text;
+        ctl.notifIcon = p.icon;
+        ctl.notifLargeIcon = p.largeIcon;
+        ctl.notifIntent = p.intent;
+        ctl.notifApp = p.appLabel;
+        ctl.notifAccent = p.accent;
+        ctl.notifPkg = p.pkg;
+        ctl.notifAt = System.currentTimeMillis();
+        try { st.recordNotifApp(p.pkg, p.appLabel); } catch (Throwable ignored) {}
+        nh.removeCallbacks(drainRun);
+        IslandActions.showTransient(IslandController.ST_NOTIF, 6000);
+        nh.postDelayed(drainRun, 6100L);
+    }
+
+    private void enqueue(PendingNotif p) {
+        // 同一应用的新通知覆盖旧内容，但保留其到达时间（按应用合并，避免进度类通知刷屏）
+        synchronized (pending) {
+            for (int i = 0; i < pending.size(); i++) {
+                if (pending.get(i).pkg.equals(p.pkg)) { pending.remove(i); break; }
+            }
+            if (pending.size() >= 12) pending.remove(0);
+            pending.add(p);
+        }
+    }
+
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null || sbn.getNotification() == null) return;
@@ -63,13 +151,18 @@ public class IslandNotificationListener extends NotificationListenerService {
         // 免打扰时段
         if (st.inDndWindow()) return;
 
-        // 应用级通知过滤
+        // 应用级通知过滤（默认已屏蔽 Syncthing-Fork / F-Droid / KomiStore / 番茄钟 / Legado / XNotes 等）
         if (!st.notifAllowed(pkg)) return;
 
         Notification n = sbn.getNotification();
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
 
-        IslandController ctl = IslandController.get();
+        // 通用降噪：常驻 / 前台服务 / 进度类通知不是「有人找你」的提醒，不弹胶囊。
+        // 这条规则对所有应用生效：Syncthing、Battery Monitor、F-Droid 安装、番茄钟常驻计时等都会安静。
+        if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) return;
+        if (Notification.CATEGORY_SERVICE.equals(n.category)
+                || Notification.CATEGORY_PROGRESS.equals(n.category)) return;
+
         CharSequence title = null, text = null;
         if (n.extras != null) {
             title = n.extras.getCharSequence(Notification.EXTRA_TITLE);
@@ -86,26 +179,40 @@ public class IslandNotificationListener extends NotificationListenerService {
             appLabel = pm.getApplicationLabel(ai).toString();
         } catch (Throwable ignored) {}
 
-        // 记录曾经弹过通知的应用，方便在设置页里按应用关闭
-        try { st.recordNotifApp(pkg, appLabel); } catch (Throwable ignored) {}
-
+        PendingNotif p = new PendingNotif();
+        p.at = System.currentTimeMillis();
+        p.pkg = pkg;
+        p.appLabel = appLabel;
+        p.title = title;
+        p.text = text;
+        try { p.icon = n.getSmallIcon(); } catch (Throwable ignored) { p.icon = null; }
+        p.largeIcon = pickIcon(n, pkg);
+        p.intent = n.contentIntent;
+        p.accent = n.color != 0 ? (n.color | 0xFF000000) : 0xFF0A84FF;
         if (n.actions != null && n.actions.length > 0) {
             int c = Math.min(3, n.actions.length);
             Notification.Action[] acts = new Notification.Action[c];
             System.arraycopy(n.actions, 0, acts, 0, c);
-            ctl.notifActions = acts;
+            p.actions = acts;
         } else {
-            ctl.notifActions = null;
+            p.actions = null;
         }
-        ctl.notifTitle = title;
-        ctl.notifText = text == null ? "" : text;
-        try { ctl.notifIcon = n.getSmallIcon(); } catch (Throwable ignored) { ctl.notifIcon = null; }
-        ctl.notifLargeIcon = pickIcon(n, pkg);
-        ctl.notifIntent = n.contentIntent;
-        ctl.notifApp = appLabel;
-        ctl.notifAccent = n.color != 0 ? (n.color | 0xFF000000) : 0xFF0A84FF;
 
-        IslandActions.showTransient(IslandController.ST_NOTIF, 5200);
+        IslandController ctl = IslandController.get();
+        long now = System.currentTimeMillis();
+        boolean active = ctl.state == IslandController.ST_NOTIF && ctl.stateUntil > now;
+        if (active && !pkg.equals(ctl.notifPkg)) {
+            int curR = st.notifPriorityRank(ctl.notifPkg);
+            int newR = st.notifPriorityRank(pkg);
+            // 名单上的应用一定压过名单外；同在名单上按名次（数字小者优先）
+            boolean preempt = newR >= 0 && (curR < 0 || newR < curR);
+            if (!preempt) {
+                enqueue(p);
+                scheduleDrain(ctl.stateUntil - now + 60L);
+                return;
+            }
+        }
+        present(p, st);
     }
 
     // ================= 图标 =================

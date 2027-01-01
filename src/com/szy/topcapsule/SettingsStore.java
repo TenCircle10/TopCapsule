@@ -40,8 +40,40 @@ public class SettingsStore {
 
     public final SharedPreferences sp;
 
+    /** 默认「无干扰」屏蔽通知的包名：工具/更新/阅读/笔记类常驻或低频通知不弹胶囊 */
+    private static final String[] DEFAULT_NOISE_BLOCKED = {
+            "com.github.catfriend1.syncthingandroid",   // Syncthing-Fork
+            "com.predidit.kazumi",                      // Kazumi
+            "org.fdroid.fdroid",                        // F-Droid
+            "zed.rainxch.githubstore",                  // KomiStore
+            "org.nsh07.pomodoro",                       // Tomato 番茄钟
+            "io.legato.kazusa",                         // Legado MD3
+            "io.legado.app.release",                    // Legado 原版包名（部分分支沿用）
+            "com.xnotes"                                // XNotes 手写笔记
+    };
+    /** 默认在胶囊显示范围中隐藏的应用：顶部有工具栏、容易与胶囊重叠的笔记应用 */
+    private static final String DEFAULT_HIDE_IN = "com.xnotes";
+
     public SettingsStore(Context c) {
         sp = c.getApplicationContext().getSharedPreferences(P, Context.MODE_PRIVATE);
+        seedDefaults();
+    }
+
+    /** 1.2 升级默认值：只执行一次，之后完全以用户设置为准 */
+    private void seedDefaults() {
+        if (sp.getBoolean("seed_v12", false)) return;
+        SharedPreferences.Editor ed = sp.edit();
+        Set<String> blocked = sp.getStringSet("notif_blocked", null);
+        Set<String> nb = blocked == null ? new HashSet<String>() : new HashSet<String>(blocked);
+        for (String p : DEFAULT_NOISE_BLOCKED) nb.add(p);
+        ed.putStringSet("notif_blocked", nb);
+        if (!sp.contains("app_filter_mode")) {
+            ed.putInt("app_filter_mode", FILTER_BLACKLIST);
+            Set<String> bl = new HashSet<String>();
+            bl.add(DEFAULT_HIDE_IN);
+            ed.putStringSet("filter_blacklist", bl);
+        }
+        ed.putBoolean("seed_v12", true).apply();
     }
 
     public boolean musicEnabled()      { return sp.getBoolean("music", true); }
@@ -76,6 +108,20 @@ public class SettingsStore {
     public float radiusScale() { return clamp(sp.getFloat("radius_scale", 1f), 0.4f, 1.6f); }
     /** 字号缩放 0.85~1.25 */
     public float fontScale() { return clamp(sp.getFloat("font_scale", 1f), 0.85f, 1.25f); }
+    /** 胶囊自身高度缩放 0.6~1.6；收起态的文字、图标、宽度随之等比缩放 */
+    public float heightScale() { return clamp(sp.getFloat("height_scale", 1f), 0.6f, 1.6f); }
+    /** 是否允许在屏幕上直接拖动胶囊调整位置；关闭后位置固定，只能在设置里调 */
+    public boolean dragMoveEnabled() { return sp.getBoolean("drag_move", true); }
+
+    // ---------- 展开卡片背景 ----------
+    public static final int PANEL_BG_THEME = 0, PANEL_BG_SOLID = 1, PANEL_BG_NONE = 2;
+    public int panelBg() {
+        int v = sp.getInt("panel_bg", PANEL_BG_THEME);
+        return v < 0 || v > 2 ? PANEL_BG_THEME : v;
+    }
+    public void setPanelBg(int v) { sp.edit().putInt("panel_bg", v).apply(); }
+    public int panelBgColor() { return sp.getInt("panel_bg_color", 0xFF17171C); }
+    public void setPanelBgColor(int color) { sp.edit().putInt("panel_bg_color", color).apply(); }
 
     // ---------- 外观配色 ----------
     /** 强调色（快捷面板按钮、进度条等） */
@@ -93,7 +139,7 @@ public class SettingsStore {
     public void putAccent(int color) { sp.edit().putInt("accent_color", color).apply(); }
 
     // ---------- 应用显示范围过滤（胶囊在哪些应用上显示） ----------
-    public int appFilterMode() { return sp.getInt("app_filter_mode", FILTER_OFF); }
+    public int appFilterMode() { return sp.getInt("app_filter_mode", FILTER_BLACKLIST); }
     public void setAppFilterMode(int m) { sp.edit().putInt("app_filter_mode", m).apply(); }
 
     private String filterKey() {
@@ -163,6 +209,35 @@ public class SettingsStore {
         Set<String> s = notifBlockedSet();
         if (allowed) s.remove(pkg); else s.add(pkg);
         sp.edit().putStringSet("notif_blocked", s).apply();
+    }
+
+    /** 通知优先级名单（有序）：名单内的应用排在名单外之前，名单外按到达时间先后 */
+    public List<String> notifPriority() {
+        List<String> out = new ArrayList<>();
+        String raw = sp.getString("notif_priority", "");
+        if (raw != null) {
+            for (String p : raw.split(",")) {
+                String k = p.trim();
+                if (!k.isEmpty() && !out.contains(k)) out.add(k);
+            }
+        }
+        return out;
+    }
+    public void setNotifPriority(List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        if (list != null) {
+            for (String p : list) {
+                if (p == null || p.trim().isEmpty() || sb.indexOf(p.trim()) >= 0) continue;
+                if (sb.length() > 0) sb.append(',');
+                sb.append(p.trim());
+            }
+        }
+        sp.edit().putString("notif_priority", sb.toString()).apply();
+    }
+    /** 返回优先级名次（0 最高）；不在名单返回 -1 */
+    public int notifPriorityRank(String pkg) {
+        if (pkg == null) return -1;
+        return notifPriority().indexOf(pkg);
     }
 
     /** 记录曾经弹出过通知的应用，供设置页展示 */

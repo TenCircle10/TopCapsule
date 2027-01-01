@@ -59,6 +59,14 @@ public class MainActivity extends Activity {
     };
     private static final String[] ACCENT_NAMES = {"蓝", "绿", "橙", "粉", "紫", "青"};
     private static final String[] THEME_NAMES = {"深色", "浅色", "毛玻璃", "跟随封面", "液态玻璃"};
+    private static final String[] PANEL_BG_NAMES = {"跟随主题", "纯色", "透明（无背景）"};
+    private static final int[] PANEL_BG_COLORS = {
+            0xFF000000, 0xFF17171C, 0xFF2A3442, 0xFF221A33,
+            0xFFFBFBFE, 0xFFF5F0E6, 0xFFEDEDF0, 0xFF0A84FF
+    };
+    private static final String[] PANEL_BG_COLOR_NAMES = {
+            "纯黑", "深空灰", "石板蓝", "午夜紫", "纯白", "米白", "浅灰", "主题蓝"
+    };
     private static final int REQ_EXPORT = 2001, REQ_IMPORT = 2002;
 
     private final DeviceProfile profile = new DeviceProfile(this);
@@ -189,6 +197,7 @@ public class MainActivity extends Activity {
     private boolean isPercentKey(String key) {
         return "width_scale".equals(key) || "bg_alpha".equals(key)
                 || "radius_scale".equals(key) || "font_scale".equals(key)
+                || "height_scale".equals(key)
                 || "lg_intensity".equals(key) || "lg_speed".equals(key);
     }
 
@@ -197,6 +206,7 @@ public class MainActivity extends Activity {
         if ("bg_alpha".equals(key)) return st.bgAlpha() * 100f;
         if ("radius_scale".equals(key)) return st.radiusScale() * 100f;
         if ("font_scale".equals(key)) return st.fontScale() * 100f;
+        if ("height_scale".equals(key)) return st.heightScale() * 100f;
         if ("lg_intensity".equals(key)) return st.lgIntensity() * 100f;
         if ("lg_speed".equals(key)) return st.lgSpeed() * 100f;
         if ("offset_y".equals(key)) return st.offsetY();
@@ -496,8 +506,21 @@ public class MainActivity extends Activity {
                 iosSwitch("clock_seconds", false), null);
         addRow(look, "12 小时制", "关闭时使用 24 小时制",
                 iosSwitch("clock_12h", false), null);
+        addRow(look, "展开背景", "仅影响展开后的卡片，收起态仍用主题胶囊底",
+                valueText(panelBgName()), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickPanelBg(); }
+                });
+        if (st.panelBg() == SettingsStore.PANEL_BG_SOLID) {
+            addRow(look, "纯色背景颜色", "选择展开卡片的纯色底色",
+                    valueText(panelBgColorName()), new View.OnClickListener() {
+                        @Override public void onClick(View v) { pickPanelBgColor(); }
+                    });
+        }
+        addRow(look, "允许拖动胶囊", "关闭后胶囊位置固定，只能在设置中调整",
+                iosSwitch("drag_move", true), null);
 
         // 位置与尺寸：范围放宽且支持负值（也可直接在屏幕上拖动空闲胶囊）
+        addSliderRow(look, "胶囊高度", "height_scale", 60, 160, "%");
         addSliderRow(look, "垂直位置", "offset_y", -250, 400, " dp");
         addSliderRow(look, "水平位置", "offset_x", -400, 400, " dp");
         addSliderRow(look, "胶囊宽度", "width_scale", 40, 300, "%");
@@ -506,7 +529,7 @@ public class MainActivity extends Activity {
         addSliderRow(look, "文字大小", "font_scale", 85, 125, "%");
         addSliderRow(look, "液态玻璃流光强度", "lg_intensity", 0, 150, "%");
         addSliderRow(look, "液态玻璃流光速度", "lg_speed", 20, 300, "%");
-        note(look, "空闲时可直接拖动胶囊调整位置，上方数值会同步变化；「液态玻璃」的两项仅对该主题生效。");
+        note(look, "胶囊高度会等比缩放收起态的文字、图标与宽度；开启拖动时上下拖动可调整位置，横向滑动用于隐藏/唤出。液态玻璃两项仅对该主题生效。");
 
         // ---------- 分应用外观 ----------
         header(root, "分应用外观");
@@ -557,7 +580,7 @@ public class MainActivity extends Activity {
                 });
         addRow(gesture, "快捷面板按钮", Loc.fmt(this, "当前：%s", quickButtonsLabel()),
                 chevron(), new View.OnClickListener() { @Override public void onClick(View v) { pickQuickButtons(); } });
-        note(gesture, "锁屏需要 Android 9 及以上，并依赖无障碍服务。空闲时直接拖动胶囊可调整位置；从状态栏其他位置下滑展开通知栏。");
+        note(gesture, "横向滑动：从胶囊左右两侧向中间滑＝隐藏胶囊，从中间向左右两侧滑＝唤出 / 展开卡片（对标小米超级岛）。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
 
         // ---------- 应用显示范围 ----------
         header(root, "显示范围 · 应用过滤");
@@ -603,12 +626,16 @@ public class MainActivity extends Activity {
             }
             note(appCard, Loc.fmt(this, "共 %d 个可启动应用。修改后立即生效，无需重启无障碍服务。", apps.size()));
         } else {
-            note(appCard, "选择「仅白名单应用显示」或「黑名单应用不显示」后，这里会列出可启动的应用供勾选。");
+            note(appCard, "选择「仅白名单应用显示」或「黑名单应用不显示」后，这里会列出可启动的应用供勾选。默认已把 XNotes 手写笔记加入不显示名单，避免其顶部工具栏与胶囊重叠。");
         }
 
         // ---------- 通知过滤 · 免打扰 ----------
         header(root, "通知过滤 · 免打扰");
         LinearLayout notifCard = card(root);
+        addRow(notifCard, "通知优先级", "名单内按名次优先显示，名单外按到达时间先后",
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickNotifPriority(); }
+                });
         addRow(notifCard, "免打扰时段", "时段内普通通知不再弹出胶囊提醒",
                 iosSwitch("dnd_enabled", false), null);
         addRow(notifCard, "开始时间", "每天从这个时间起静默",
@@ -636,6 +663,8 @@ public class MainActivity extends Activity {
                 addRow(notifCard, app[1], pkg, sw, null);
             }
         }
+
+        note(notifCard, "通用降噪：常驻/前台服务/进度类通知不弹胶囊（Syncthing-Fork、Battery Monitor、F-Droid、番茄钟等）。默认已屏蔽 Syncthing-Fork、Kazumi、F-Droid、KomiStore、Tomato、Legado MD3、XNotes 的通知，可在上方单独恢复。");
 
         // ---------- 音乐 ----------
         header(root, "音乐");
@@ -941,6 +970,147 @@ public class MainActivity extends Activity {
                         st.setQuickButtons(sel);
                         IslandController.get().notifyChanged();
                         toast("已更新快捷面板按钮");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    // ================= 展开背景 =================
+
+    private String panelBgName() {
+        int v = st.panelBg();
+        return v >= 0 && v < PANEL_BG_NAMES.length ? Loc.t(this, PANEL_BG_NAMES[v])
+                : Loc.t(this, PANEL_BG_NAMES[0]);
+    }
+
+    private void pickPanelBg() {
+        final String[] names = new String[PANEL_BG_NAMES.length];
+        for (int i = 0; i < names.length; i++) names[i] = Loc.t(this, PANEL_BG_NAMES[i]);
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "展开背景"))
+                .setSingleChoiceItems(names, st.panelBg(), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setPanelBg(which);
+                        d.dismiss();
+                        IslandController.get().notifyChanged();
+                        toast("已更新展开背景");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private String panelBgColorName() {
+        int c = st.panelBgColor();
+        for (int i = 0; i < PANEL_BG_COLORS.length; i++) {
+            if (PANEL_BG_COLORS[i] == c) return Loc.t(this, PANEL_BG_COLOR_NAMES[i]);
+        }
+        return Loc.t(this, "深空灰");
+    }
+
+    private void pickPanelBgColor() {
+        final String[] names = new String[PANEL_BG_COLOR_NAMES.length];
+        for (int i = 0; i < names.length; i++) names[i] = Loc.t(this, PANEL_BG_COLOR_NAMES[i]);
+        int cur = 1;
+        for (int i = 0; i < PANEL_BG_COLORS.length; i++) {
+            if (PANEL_BG_COLORS[i] == st.panelBgColor()) cur = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "纯色背景颜色"))
+                .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setPanelBgColor(PANEL_BG_COLORS[which]);
+                        d.dismiss();
+                        IslandController.get().notifyChanged();
+                        toast("已更新纯色背景");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    // ================= 通知优先级 =================
+
+    private String pkgLabel(String pkg) {
+        for (String[] a : st.notifAppList()) if (a[0].equals(pkg)) return a[1];
+        try {
+            return getPackageManager().getApplicationLabel(
+                    getPackageManager().getApplicationInfo(pkg, 0)).toString();
+        } catch (Throwable t) { return pkg; }
+    }
+
+    private void pickNotifPriority() {
+        final List<String> list = st.notifPriority();
+        String[] items = new String[list.size() + 1];
+        for (int i = 0; i < list.size(); i++) {
+            items[i] = (i + 1) + ". " + pkgLabel(list.get(i));
+        }
+        items[list.size()] = "+ " + Loc.t(this, "添加应用…");
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "通知优先级"))
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == list.size()) addNotifPriorityApp();
+                        else editNotifPriority(list, which);
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "关闭"), null)
+                .show();
+    }
+
+    private void editNotifPriority(final List<String> list, final int idx) {
+        final String[] acts = {Loc.t(this, "上移"), Loc.t(this, "下移"), Loc.t(this, "移出名单")};
+        new AlertDialog.Builder(this)
+                .setTitle(pkgLabel(list.get(idx)))
+                .setItems(acts, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == 0) {
+                            if (idx == 0) { toast("已在最前"); return; }
+                            String tmp = list.get(idx - 1);
+                            list.set(idx - 1, list.get(idx));
+                            list.set(idx, tmp);
+                        } else if (which == 1) {
+                            if (idx == list.size() - 1) { toast("已在最后"); return; }
+                            String tmp = list.get(idx + 1);
+                            list.set(idx + 1, list.get(idx));
+                            list.set(idx, tmp);
+                        } else {
+                            list.remove(idx);
+                        }
+                        st.setNotifPriority(list);
+                        toast("已更新通知优先级");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private void addNotifPriorityApp() {
+        final List<String[]> apps = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (String[] a : loadApps()) {
+            if (seen.add(a[0])) apps.add(a);
+        }
+        for (String[] a : st.notifAppList()) {
+            if (seen.add(a[0])) apps.add(a);
+        }
+        String[] labels = new String[apps.size()];
+        for (int i = 0; i < apps.size(); i++) labels[i] = apps.get(i)[1];
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "添加应用…"))
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        List<String> list = st.notifPriority();
+                        String pkg = apps.get(which)[0];
+                        if (list.contains(pkg)) { toast("已在名单中"); return; }
+                        list.add(pkg);
+                        st.setNotifPriority(list);
+                        toast("已更新通知优先级");
                         recreate();
                     }
                 })
