@@ -147,6 +147,29 @@ public class MediaBridge {
 
     // ================= 读取媒体 =================
 
+    /** 部分播放器把「歌名 | 当前歌词」塞进标题；拆开成歌名与歌词，去掉竖杠 */
+    public static String[] splitTitle(String raw) {
+        if (raw == null) return null;
+        int i = raw.indexOf('|');
+        int j = raw.indexOf('\uff5c');
+        if (i < 0 || (j >= 0 && j < i)) i = j;
+        if (i < 0) return null;
+        String title = raw.substring(0, i).trim();
+        String lyric = raw.substring(i + 1).trim();
+        return new String[]{title.isEmpty() ? raw.trim() : title, lyric};
+    }
+
+    private static void applyTitle(IslandController c, String raw) {
+        String[] parts = splitTitle(raw);
+        if (parts == null) {
+            c.trackTitle = raw;
+            c.trackEmbeddedLyric = null;
+        } else {
+            c.trackTitle = parts[0];
+            c.trackEmbeddedLyric = parts[1];
+        }
+    }
+
     private static void read(MediaController mc) {
         if (mc == null) return;
         IslandController c = IslandController.get();
@@ -164,7 +187,7 @@ public class MediaBridge {
                 String ar = str(md, MediaMetadata.METADATA_KEY_ARTIST);
                 if (ar == null) ar = str(md, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
                 if (ar == null) ar = str(md, MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
-                if (t != null) c.trackTitle = t;
+                if (t != null) applyTitle(c, t);
                 if (ar != null) c.trackArtist = ar;
                 String al = str(md, MediaMetadata.METADATA_KEY_ALBUM);
                 if (al != null) c.trackAlbum = al;
@@ -256,7 +279,7 @@ public class MediaBridge {
         CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE);
         CharSequence text = n.extras.getCharSequence(Notification.EXTRA_TEXT);
         CharSequence sub = n.extras.getCharSequence(Notification.EXTRA_SUB_TEXT);
-        if (title != null) c.trackTitle = title.toString();
+        if (title != null) applyTitle(c, title.toString());
         if (text != null) c.trackArtist = text.toString();
         if (sub != null && (c.trackArtist == null || c.trackArtist.isEmpty())) c.trackArtist = sub.toString();
         c.trackAlbum = null;
@@ -351,6 +374,7 @@ public class MediaBridge {
         IslandActions.mediaCtl = null;
         IslandActions.mediaPb = null;
         c.trackTitle = null;
+        c.trackEmbeddedLyric = null;
         c.trackArtist = null;
         c.trackAlbum = null;
         c.albumArt = null;

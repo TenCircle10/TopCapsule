@@ -578,7 +578,7 @@ public class IslandView extends View implements IslandController.Host {
             switch (s) {
                 case IslandController.ST_MUSIC:
                     tw = st.expandedWidthSame() ? tw : Math.min((pb + dp(18)) * ws, maxW - dp(8));
-                    th = dp(268); break;
+                    th = dp(st.lyricsLines() == 0 ? 232 : 268); break;
                 case IslandController.ST_TIMER: th = dp(200); break;
                 case IslandController.ST_NOTIF: th = dp(168); break;
                 case IslandController.ST_QUICK: th = dp(168); break;
@@ -1866,8 +1866,8 @@ public class IslandView extends View implements IslandController.Host {
                     colText, true, Paint.Align.LEFT, a, lw);
             text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, lx, top + dp(82), 10.5f,
                     colSub, false, Paint.Align.LEFT, a, lw);
-            // 当前歌词独占封面下方整行，不与歌名/歌手挤在同一块
-            drawLyrics(c, left + pad, top + dp(132), w - 2 * pad, dp(46), a);
+            // 歌词与歌名/歌手左对齐并右移，避开封面正下方区域（封面正下方留空）
+            drawLyrics(c, lx, top + dp(94), lw, dp(32), a);
         } else {
             drawLyrics(c, lx, top + dp(42), lw, dp(102), a);
             float ty = top + dp(158);
@@ -1878,7 +1878,7 @@ public class IslandView extends View implements IslandController.Host {
         }
 
         // 进度
-        float py = top + dp(196);
+        float py = top + dp(st.lyricsLines() == 0 ? 146 : 196);
         float pw = w - 2 * pad;
         seekBar.set(left + pad, py - dp(3), left + w - pad, py + dp(5));
         seekHit.set(left + pad - dp(8), py - dp(16), left + w - pad + dp(8), py + dp(11));
@@ -1913,7 +1913,7 @@ public class IslandView extends View implements IslandController.Host {
         }
 
         // 控制：上一首 / 白色圆形播放键 / 下一首（整体略左移，给右下角自定义动作留位）
-        float by = top + dp(232);
+        float by = top + dp(st.lyricsLines() == 0 ? 196 : 232);
         float cx = left + w / 2f;
         Btn prev = mkBtn(cx - dp(95), by - dp(22), dp(46), dp(44), "", ICON_PREV,
                 new Runnable() { public void run() { IslandActions.mediaPrev(); } }, false);
@@ -2021,6 +2021,18 @@ public class IslandView extends View implements IslandController.Host {
      */
     /** 展开卡片显示当前原歌词；若歌词源带译文且开启「展开显示译文」，在其下方附一行译文 */
     private void drawLyrics(Canvas c, float x, float yTop, float width, float height, float a) {
+        // 播放器标题里自带的 lyrics（「歌名 | 歌词」）优先，直接显示这句，不依赖在线匹配
+        String embedded = ctl.trackEmbeddedLyric;
+        if (embedded != null && !embedded.isEmpty()) {
+            float sc = st.lyricsFontScale();
+            float centerY = yTop + height / 2f;
+            int save = c.save();
+            c.clipRect(x - dp(2), yTop, x + width + dp(6), yTop + height);
+            text(c, embedded, x, centerY, 16f * sc, colText, false,
+                    Paint.Align.LEFT, a, width + dp(6));
+            c.restoreToCount(save);
+            return;
+        }
         String[] ls = Lyrics.lines;
         float centerY = yTop + height / 2f;
         if (ls == null || ls.length == 0) return;   // 无歌词时不显示「暂无歌词」占位字样
@@ -2224,14 +2236,14 @@ public class IslandView extends View implements IslandController.Host {
         return base;
     }
 
-    /** 小律动条 */
+    /** 展开卡律动条：底色已是主题色，用中性灰避免叠色，折叠态才用封面取色 */
     private void drawBars(Canvas c, float right, float cy, float a) {
         double t = frameClock / 1000.0;
         for (int i = 0; i < 3; i++) {
             float f = (float) (0.35 + 0.65 * Math.abs(Math.sin(t * 5.2 + i * 1.1)));
             float bh = dp(3) + dp(9) * f;
-            p.setColor(rhythmColor(i));
-            p.setAlpha((int) (225 * a));
+            p.setColor(colSub);
+            p.setAlpha((int) ((150 + i * 20) * a));
             float bx = right - (2 - i) * dp(5);
             c.drawRoundRect(bx - dp(1.2f), cy - bh / 2f, bx + dp(1.2f), cy + bh / 2f, dp(1.2f), dp(1.2f), p);
         }
@@ -2819,7 +2831,9 @@ public class IslandView extends View implements IslandController.Host {
                     ui.removeCallbacks(longPressRun);
                     if (!dragArmed) ui.removeCallbacks(armDragRun);  // 必须静止按住 1.1s 才武装拖动
                 }
-                gestureAxis = GestureMath.lockAxis(mdx, mdy, gestureAxis, st.gestureSwipeUp() != 4);
+                boolean upEnabled = st.gestureSwipeUp() != 4
+                        || (expanded && st.gestureExpandedSwipeUp() != 5);
+                gestureAxis = GestureMath.lockAxis(mdx, mdy, gestureAxis, upEnabled);
                 // 隐藏状态：在热区任意位置横划一道即可唤出小胶囊（不直接展开）
                 if (swipeHidden) {
                     if (!swipeConsumed && Math.abs(mdx) > dp(16)
@@ -2840,7 +2854,7 @@ public class IslandView extends View implements IslandController.Host {
                 if (expanded) {
                     if (Math.abs(mdx) > dp(14) || Math.abs(mdy) > dp(14)) ui.removeCallbacks(longPressRun);
                     if (!upSwipeActive && !swipeActive && gestureAxis == 2
-                            && mdy < -dp(18) && st.gestureSwipeUp() != 4) {
+                            && mdy < -dp(18) && st.gestureExpandedSwipeUp() != 5) {
                         upSwipeActive = true;
                         pressedIdx = -1;
                         ui.removeCallbacks(longPressRun);
@@ -2957,7 +2971,7 @@ public class IslandView extends View implements IslandController.Host {
                     }
                     eng.bumpS.retarget(1f, dp(60));
                     if ((p > 0.35f || vy > 400f) && ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                        doUpSwipeAction();
+                        doUpSwipeAction(expanded);
                     } else {
                         retargetAll();
                     }
@@ -3131,13 +3145,18 @@ public class IslandView extends View implements IslandController.Host {
         else if (act != 3) defaultEmerge();
     }
 
-    /** 上滑动作：0 收起隐藏 1 快捷面板 2 打开当前应用 3 锁屏 4 无动作 */
-    private void doUpSwipeAction() {
-        int act = st.gestureSwipeUp();
-        if (act == 1) openQuick();
-        else if (act == 2) IslandActions.openForegroundApp();
-        else if (act == 3) IslandActions.lockScreen();
-        else if (act == 0) {
+    /** 折叠态上滑动作：0 收起隐藏 1 快捷面板 2 打开当前应用 3 锁屏 4 无动作 */
+    private void doUpSwipeAction(boolean fromExpanded) {
+        int act = fromExpanded ? st.gestureExpandedSwipeUp() : st.gestureSwipeUp();
+        if (fromExpanded) {
+            // 展开态默认上滑＝收起为横向小胶囊，不直接隐藏
+            if (act == 0) { collapse(); return; }
+            if (act == 5) return;
+        }
+        if (act == 1 || (fromExpanded && act == 2)) openQuick();
+        else if (act == 2 || (fromExpanded && act == 3)) IslandActions.openForegroundApp();
+        else if (act == 3 || (fromExpanded && act == 4)) IslandActions.lockScreen();
+        else if (act == 0 || (fromExpanded && act == 1)) {
             eng.beginHide();
             hideAnimating = true;
             expanded = false;

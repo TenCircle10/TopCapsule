@@ -220,6 +220,27 @@ public final class Loc {
         p("高温阈值 · 充电", "High temp · charging");
         p("高温阈值 · 未充电", "High temp · idle");
         p("高温解除温度", "High temp clear threshold");
+        p("一键开启必需权限", "Enable required permissions");
+        p("Android 不允许应用自行开启这些开关，点一次按钮会按顺序带你逐项完成。",
+                "Android does not allow apps to flip these switches themselves. Tap once to go through them in order.");
+        p("后台通知权限", "Notification permission");
+        p("绘制胶囊、识别前台应用", "Draw the capsule and detect foreground apps");
+        p("读取音乐会话与通知", "Read media sessions and notifications");
+        p("保持后台运行通知", "Keep the background service notification");
+        p("暂不开启", "Not now");
+        p("一键连续开启", "Enable in one flow");
+        p("一键权限引导", "One-tap permission guide");
+        p("按顺序带您开启三项必需权限", "Walk through the three required permissions in order");
+        p("全部权限已开启", "All permissions are on");
+        p("展开态上滑", "Swipe up when expanded");
+        p("收起为横向胶囊", "Collapse to horizontal pill");
+        p("收起隐藏胶囊", "Collapse and hide");
+        p("打开快捷面板", "Open quick panel");
+        p("打开当前应用", "Open current app");
+        p("锁屏", "Lock screen");
+        p("无动作", "No action");
+        p("长按 1.1 秒静止不动，震动确认后即可拖动调整胶囊位置；横向滑动：从任意一端向中间滑＝对称收起隐藏，隐藏后在热区任意位置横划一道＝唤出小胶囊；单击展开卡片，折叠态与展开态上滑可分别自定义动作（展开态默认上滑收起为横向胶囊）；展开态点专辑封面直达播放器。重心始终固定；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。",
+                "Hold still for 1.1s to vibrate and drag-reposition; swipe inward from either end to collapse and hide, then swipe horizontally anywhere in the hot zone to bring back the pill; tap to expand; swipe-up actions are separately configurable for collapsed and expanded states (expanded defaults to collapsing into a horizontal pill); tap the album cover to launch the player. The center stays fixed; disabling drag locks the position too. Lock screen needs Android 9+; swipe down elsewhere on the status bar to open the notification shade.");
         p("搜索应用名称或包名…", "Search app name or package…");
         p("共 %d 个可启动应用。可按名称或包名搜索，修改后立即生效，无需重启无障碍服务。",
                 "%d launchable apps. Search by name or package; changes apply immediately without restarting the accessibility service.");

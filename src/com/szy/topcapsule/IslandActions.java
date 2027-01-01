@@ -177,6 +177,7 @@ public class IslandActions {
             } catch (Throwable ignored) {}
         }
         ctl.trackTitle = Loc.t(app, "星轨漫步（演示）");
+        ctl.trackEmbeddedLyric = null;
         ctl.trackArtist = Loc.t(app, "顶栏胶囊");
         ctl.trackAlbum = Loc.t(app, "演示专辑");
         ctl.albumArt = cover;
@@ -200,6 +201,7 @@ public class IslandActions {
         ctl.playing = false;
         ctl.albumArt = null;
         ctl.trackTitle = null;
+        ctl.trackEmbeddedLyric = null;
         ctl.trackArtist = null;
         ctl.songDuration = 0;
         clearMusicBase();

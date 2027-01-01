@@ -77,6 +77,11 @@ public class MainActivity extends Activity {
     private static final String[] PANEL_BG_COLOR_NAMES = {
             "纯黑", "深空灰", "石板蓝", "午夜紫", "纯白", "米白", "浅灰", "主题蓝"
     };
+    private static final String KEY_GUIDE_SKIP_SIG = "guide_skip_sig";
+    private FrameLayout guideOverlay;
+    private TextView[] guideChips;
+    private boolean guideAutoAdvance = false;
+    private int guideLastSig = -1;
     private static final int REQ_EXPORT = 2001, REQ_IMPORT = 2002;
     private static final int REQ_NOTIF_PERM = 3001, REQ_BATTERY_OPT = 3002;
 
@@ -126,6 +131,7 @@ public class MainActivity extends Activity {
         st = new SettingsStore(this);
         try {
             build();
+            checkGuide();
         } catch (Throwable t) {
             IslandApp.save(this, t);
             TextView tv = new TextView(this);
@@ -440,6 +446,12 @@ public class MainActivity extends Activity {
         begin("perm", root);
         header(root, "权限");
         LinearLayout perm = card(root);
+        boolean guideAll = IslandAccessibilityService.isConnected()
+                && IslandNotificationListener.isConnected() && canPostNotifications();
+        addRow(perm, "一键权限引导", "按顺序带您开启三项必需权限",
+                stateChip(guideAll), new View.OnClickListener() {
+                    @Override public void onClick(View v) { showGuide(); }
+                });
         a11yChip = stateChip(IslandAccessibilityService.isConnected());
         addRow(perm, "无障碍服务", "绘制胶囊、识别前台应用（不读取屏幕内容）",
                 a11yChip, new View.OnClickListener() { @Override public void onClick(View v) { openAccessibility(); } });
@@ -699,6 +711,28 @@ public class MainActivity extends Activity {
                                 .show();
                     }
                 });
+        final String[] expUpOpts = {"收起为横向胶囊", "收起隐藏胶囊", "打开快捷面板",
+                "打开当前应用", "锁屏", "无动作"};
+        addRow(gesture, "展开态上滑", Loc.fmt(this, "当前：%s",
+                Loc.t(this, expUpOpts[st.gestureExpandedSwipeUp()])),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final String[] labels = new String[expUpOpts.length];
+                        for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, expUpOpts[i]);
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(Loc.t(MainActivity.this, "展开态上滑"))
+                                .setSingleChoiceItems(labels, st.gestureExpandedSwipeUp(),
+                                        new DialogInterface.OnClickListener() {
+                                            @Override public void onClick(DialogInterface d, int which) {
+                                                st.putGesture("gesture_expanded_swipe_up", which);
+                                                d.dismiss();
+                                                recreate();
+                                            }
+                                        })
+                                .setNegativeButton(Loc.t(MainActivity.this, "取消"), null)
+                                .show();
+                    }
+                });
         addRow(gesture, "上滑胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, upOpts[st.gestureSwipeUp()])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
@@ -720,7 +754,7 @@ public class MainActivity extends Activity {
                 });
         addRow(gesture, "快捷面板按钮", Loc.fmt(this, "当前：%s", quickButtonsLabel()),
                 chevron(), new View.OnClickListener() { @Override public void onClick(View v) { pickQuickButtons(); } });
-        note(gesture, "长按 1.1 秒静止不动，震动确认后即可拖动调整胶囊位置；横向滑动：从任意一端向中间滑＝对称收起隐藏，隐藏后在热区任意位置横划一道＝唤出小胶囊；单击展开卡片，上滑按所选动作执行，展开态点专辑封面直达播放器。重心始终固定；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
+        note(gesture, "长按 1.1 秒静止不动，震动确认后即可拖动调整胶囊位置；横向滑动：从任意一端向中间滑＝对称收起隐藏，隐藏后在热区任意位置横划一道＝唤出小胶囊；单击展开卡片，折叠态与展开态上滑可分别自定义动作（展开态默认上滑收起为横向胶囊）；展开态点专辑封面直达播放器。重心始终固定；关闭「允许拖动胶囊」后位置也不会移动。锁屏需要 Android 9 及以上；从状态栏其他位置下滑展开通知栏。");
 
         // ---------- 应用显示范围 ----------
         begin("filter", root);
@@ -1669,6 +1703,7 @@ public class MainActivity extends Activity {
             toast("已开启后台保活通知");
         }
         updateStatus();
+        checkGuide();
     }
 
     private boolean ignoreBatteryOptimizations() {
@@ -1843,6 +1878,152 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         updateStatus();
+        checkGuide();
+    }
+
+    private boolean canPostNotifications() {
+        return Build.VERSION.SDK_INT < 33
+                || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** 权限状态位：无障碍 / 通知使用权 / 后台通知权限 */
+    private int guideSig() {
+        int sig = 0;
+        if (IslandAccessibilityService.isConnected()) sig |= 1;
+        if (IslandNotificationListener.isConnected()) sig |= 2;
+        if (canPostNotifications()) sig |= 4;
+        return sig;
+    }
+
+    private boolean guideNeeded() {
+        return guideSig() != 7 && st.getInt(KEY_GUIDE_SKIP_SIG, -1) != guideSig();
+    }
+
+    private void checkGuide() {
+        if (guideOverlay != null) {
+            int before = guideSig();
+            refreshGuide();
+            if (guideOverlay != null && guideAutoAdvance && before != guideLastSig) {
+                guideAutoAdvance = false;
+                guideNext();
+            }
+        } else if (guideNeeded()) {
+            showGuide();
+        }
+    }
+
+    private void dismissGuide(boolean rememberSkip) {
+        st.put(KEY_GUIDE_SKIP_SIG, rememberSkip ? guideSig() : -1);
+        guideAutoAdvance = false;
+        if (guideOverlay != null && guideOverlay.getParent() instanceof ViewGroup) {
+            ((ViewGroup) guideOverlay.getParent()).removeView(guideOverlay);
+        }
+        guideOverlay = null;
+        guideChips = null;
+    }
+
+    /** 首次打开或覆盖安装后权限被重置时的一键引导：逐项跳转系统设置，不尝试绕过系统限制 */
+    private void showGuide() {
+        if (guideOverlay != null) dismissGuide(false);
+        FrameLayout ov = new FrameLayout(this);
+        ov.setBackgroundColor(0xD90F1015);
+        ov.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { /* 遮罩不穿透 */ }
+        });
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(round(CARD, 20));
+        box.setClipToOutline(true);
+        box.setPadding(dp(20), dp(22), dp(20), dp(18));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                dp(320), ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.CENTER;
+        ov.addView(box, lp);
+
+        box.addView(text("一键开启必需权限", 20f, LABEL, true));
+        TextView sub = text("Android 不允许应用自行开启这些开关，点一次按钮会按顺序带你逐项完成。",
+                12f, SECONDARY, false);
+        sub.setPadding(0, dp(6), 0, dp(12));
+        sub.setLineSpacing(dp(2), 1f);
+        box.addView(sub);
+
+        guideChips = new TextView[3];
+        String[] names = {"无障碍服务", "通知使用权", "后台通知权限"};
+        String[] descs = {"绘制胶囊、识别前台应用", "读取音乐会话与通知", "保持后台运行通知"};
+        for (int i = 0; i < 3; i++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, dp(9), 0, dp(9));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            col.addView(text(names[i], 15f, LABEL, false));
+            TextView d = text(descs[i], 11f, SECONDARY, false);
+            d.setPadding(0, dp(2), 0, 0);
+            col.addView(d);
+            row.addView(col);
+            guideChips[i] = stateChip(false);
+            row.addView(guideChips[i]);
+            box.addView(row);
+            if (i < 2) sep(box);
+        }
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setPadding(0, dp(14), 0, 0);
+        TextView skip = text("暂不开启", 14f, SECONDARY, false);
+        skip.setPadding(dp(10), dp(10), dp(10), dp(10));
+        skip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { dismissGuide(true); }
+        });
+        actions.addView(skip, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView go = text("一键连续开启", 15f, Color.WHITE, true);
+        go.setBackground(round(BLUE, 10));
+        go.setPadding(dp(16), dp(10), dp(16), dp(10));
+        go.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { guideNext(); }
+        });
+        actions.addView(go);
+        box.addView(actions);
+
+        guideOverlay = ov;
+        addContentView(ov, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        refreshGuide();
+    }
+
+    private void refreshGuide() {
+        if (guideOverlay == null || guideChips == null) return;
+        boolean a11y = IslandAccessibilityService.isConnected();
+        boolean nls = IslandNotificationListener.isConnected();
+        boolean post = canPostNotifications();
+        setChip(guideChips[0], a11y, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
+        setChip(guideChips[1], nls, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
+        setChip(guideChips[2], post, Loc.t(this, "已授权"), Loc.t(this, "去授权"));
+        if (a11y && nls && post) dismissGuide(false);
+    }
+
+    private void guideNext() {
+        guideLastSig = guideSig();
+        if (!IslandAccessibilityService.isConnected()) {
+            guideAutoAdvance = true;
+            openAccessibility();
+            return;
+        }
+        if (!IslandNotificationListener.isConnected()) {
+            guideAutoAdvance = true;
+            openIntent(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            return;
+        }
+        if (!canPostNotifications()) {
+            guideAutoAdvance = false;
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF_PERM);
+            return;
+        }
+        dismissGuide(false);
+        toast("全部权限已开启");
     }
 
     private void updateStatus() {

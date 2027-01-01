@@ -58,6 +58,8 @@ public class IslandController {
 
     // ---- 音乐 ----
     public volatile String trackTitle = null;
+    /** 部分播放器把「歌名 | 当前歌词」写进标题，拆出的歌词单独存放 */
+    public volatile String trackEmbeddedLyric = null;
     public volatile String trackArtist = null;
     public volatile String trackAlbum = null;
     public volatile Bitmap albumArt = null;

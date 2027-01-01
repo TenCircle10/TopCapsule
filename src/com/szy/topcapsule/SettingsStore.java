@@ -208,6 +208,12 @@ public class SettingsStore {
         int v = sp.getInt("gesture_swipe_up", 0);
         return v < 0 || v > 4 ? 0 : v;
     }
+    /** 展开态上滑：0 收起为横向胶囊 1 收起隐藏 2 快捷面板 3 打开当前应用 4 锁屏 5 无动作 */
+    public int gestureExpandedSwipeUp() {
+        int v = sp.getInt("gesture_expanded_swipe_up", 0);
+        return v < 0 || v > 5 ? 0 : v;
+    }
+    public int getInt(String k, int def) { return sp.getInt(k, def); }
 
     public void putGesture(String key, int v) { sp.edit().putInt(key, v).apply(); }
     public void putAccent(int color) { sp.edit().putInt("accent_color", color).apply(); }
