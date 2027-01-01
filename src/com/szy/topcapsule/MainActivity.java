@@ -977,6 +977,7 @@ public class MainActivity extends Activity {
                                 .show();
                     }
                 });
+        addSliderRow(musicCard, "歌曲字号", "song_font_scale", 80, 150, "%");
         addSliderRow(musicCard, "歌词字号", "lyrics_font_scale", 80, 140, "%");
         addRow(musicCard, "模拟播放（带封面与歌词）", "无需播放器，立即查看完整音乐胶囊",
                 chevron(), new View.OnClickListener() { @Override public void onClick(View v) {

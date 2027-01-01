@@ -162,6 +162,8 @@ public class SettingsStore {
     public void setLyricsLines(int v) { sp.edit().putInt("lyrics_lines", v).apply(); }
     /** 歌词字号 0.8~1.4 */
     public float lyricsFontScale()     { return clamp(sp.getFloat("lyrics_font_scale", 1f), 0.8f, 1.4f); }
+    /** 歌曲字号 0.8~1.5（歌名 / 歌手 / 窄条歌名歌词） */
+    public float songFontScale()       { return clamp(sp.getFloat("song_font_scale", 1f), 0.8f, 1.5f); }
 
     /** 空闲胶囊显示时钟 / 日期 */
     public boolean clockEnabled()      { return sp.getBoolean("clock", true); }

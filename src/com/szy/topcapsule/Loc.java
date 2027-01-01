@@ -220,6 +220,7 @@ public final class Loc {
         p("高温阈值 · 充电", "High temp · charging");
         p("高温阈值 · 未充电", "High temp · idle");
         p("高温解除温度", "High temp clear threshold");
+        p("歌曲字号", "Song text size");
         p("纯黑", "OLED black");
         p("跟随系统深浅色", "Follow system dark mode");
         p("系统切深色时自动用深色主题（手动 OLED 优先）", "Switch to dark theme when system goes dark (manual OLED wins)");

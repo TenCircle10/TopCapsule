@@ -186,6 +186,7 @@ public class IslandView extends View implements IslandController.Host {
     /** 控件按压回弹与整体挤压回弹（参考 ColorOS 柔性反馈 / HyperOS 触感协同） */
     private final RectF seekBar = new RectF();
     private final RectF hpArc = new RectF();
+    private android.graphics.drawable.Drawable icHeadphones, icPencil, icBluetooth;
     private String audioRouteName = null;
     private long audioRouteAt = 0L;
     private final RectF seekHit = new RectF();
@@ -1397,7 +1398,7 @@ public class IslandView extends View implements IslandController.Host {
             } catch (Throwable ignored) {}
         }
         boolean hasLyric = lyric != null && !lyric.isEmpty();
-        float fsp = 13f * hs;
+        float fsp = 13f * hs * st.songFontScale();
         tx.setTextSize(spx(fsp));
         tx.setTypeface(tfBold);
         CharSequence tOut = TextUtils.ellipsize(title, tx,
@@ -1902,8 +1903,9 @@ public class IslandView extends View implements IslandController.Host {
             p.setStyle(Paint.Style.FILL);
             p.setAlpha(255);
             int iconCol = d.level >= 0 ? colText : colSub;
-            if (d.pen) drawPenIcon(c, ringC, cy, dp(6.5f), iconCol, a);
-            else drawHeadsetIcon(c, ringC, cy, dp(5.2f), iconCol, a);
+            if (d.pen) drawLucide(c, 1, ringC, cy, dp(15), iconCol, a);
+            else if (d.headphone) drawLucide(c, 0, ringC, cy, dp(15), iconCol, a);
+            else drawLucide(c, 2, ringC, cy, dp(14), iconCol, a);
             float tx0 = ringC + rr + dp(12);
             text(c, d.name, tx0, cy - (d.level >= 0 ? dp(6) : 0), 12.5f, colText,
                     false, Paint.Align.LEFT, a, left + w - pad - tx0);
@@ -1984,31 +1986,36 @@ public class IslandView extends View implements IslandController.Host {
         text(c, appLbl, left + pad + dp(20), top + dp(27),
                 9.5f, colText, false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(56));
         if (ctl.playing) drawBars(c, left + w - pad - dp(6), top + dp(27), a);
-        // 播放中且音频输出为耳机时：徽章挂右上角、律动条左侧，纯展示不可点；窄条不显示
-        if (ctl.playing) {
+        // 音频输出为耳机时：徽章挂右上角、律动条左侧，纯展示不可点；暂停不清空（输出没变就一直挂着）
+        {
             String hp = headphoneName();
             if (hp != null) {
-                float iconS = dp(4.2f);
-                float fixed = dp(9) + iconS * 2 + dp(5) + dp(9);
+                float iconS = dp(5.4f);
+                float fixed = dp(10) + iconS * 2 + dp(6) + dp(10);
                 float badgeRight = left + w - pad - dp(6) - dp(17);   // 律动条左缘再留 8dp
                 float avail = badgeRight - (left + pad + dp(20) + widthOf(appLbl, 9.5f, false)) - fixed - dp(8);
                 if (avail >= dp(16)) {
-                    tx.setTextSize(spx(8.5f));
+                    tx.setTextSize(spx(9.5f));
                     tx.setTypeface(tfNormal);
-                    CharSequence name = TextUtils.ellipsize(hp, tx, Math.min(avail, dp(84)),
+                    CharSequence name = TextUtils.ellipsize(hp, tx, Math.min(avail, dp(90)),
                             TextUtils.TruncateAt.END);
-                    float bw = fixed + widthOf(name, 8.5f, false);
+                    float bw = fixed + widthOf(name, 9.5f, false);
                     float bx = badgeRight - bw;
-                    float bh = dp(16);
+                    float bh = dp(20);
+                    // 只要边缘：透明中底 + 1dp 描边
                     p.setShader(null);
-                    p.setColor(0x24FFFFFF);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeWidth(Math.max(1f, dp(1f)));
+                    p.setColor(0x66FFFFFF);
                     p.setAlpha((int) (255 * a));
                     c.drawRoundRect(bx, top + dp(27) - bh / 2f, bx + bw, top + dp(27) + bh / 2f,
                             bh / 2f, bh / 2f, p);
-                    float icx = bx + dp(9) + iconS;
-                    drawHeadsetIcon(c, icx, top + dp(27), iconS, colSub, a);
-                    text(c, name, icx + iconS + dp(5), top + dp(27), 8.5f, colSub,
-                            false, Paint.Align.LEFT, a, widthOf(name, 8.5f, false) + dp(6));
+                    p.setStyle(Paint.Style.FILL);
+                    p.setAlpha(255);
+                    float icx = bx + dp(10) + iconS;
+                    drawLucide(c, 0, icx, top + dp(27), iconS * 1.7f, colSub, a);
+                    text(c, name, icx + iconS + dp(6), top + dp(27), 9.5f, colSub,
+                            false, Paint.Align.LEFT, a, widthOf(name, 9.5f, false) + dp(6));
                 }
             }
         }
@@ -2062,18 +2069,20 @@ public class IslandView extends View implements IslandController.Host {
         if (st.lyricsLines() == 0) {
             // 单行模式：标题 + 单句歌词放在原多行歌词区域，字号更大；下方只保留进度条与播放三键
             float sc = st.lyricsFontScale();
-            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, lx, top + dp(60), 15f,
+            float ss = st.songFontScale();
+            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, lx, top + dp(60), 15f * ss,
                     colText, true, Paint.Align.LEFT, a, lw);
-            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, lx, top + dp(82), 10.5f,
+            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, lx, top + dp(82), 10.5f * ss,
                     colSub, false, Paint.Align.LEFT, a, lw);
             // 歌词与歌名/歌手左对齐并右移，避开封面正下方区域（封面正下方留空）
             drawLyrics(c, lx, top + dp(94), lw, dp(44), a);
         } else {
             drawLyrics(c, lx, top + dp(42), lw, dp(102), a);
             float ty = top + dp(158);
-            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, left + pad, ty, 16f,
+            float ss = st.songFontScale();
+            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, left + pad, ty, 16f * ss,
                     colText, true, Paint.Align.LEFT, a, w - 2 * pad);
-            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, left + pad, ty + dp(21), 11f,
+            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, left + pad, ty + dp(21), 11f * ss,
                     colSub, false, Paint.Align.LEFT, a, w - 2 * pad);
         }
 
@@ -2161,6 +2170,30 @@ public class IslandView extends View implements IslandController.Host {
             }
         } catch (Throwable ignored) {}
         return audioRouteName;
+    }
+
+    /** Lucide 图标（ISC 协议）：0 耳机 1 触控笔 2 蓝牙；stroke 矢量随 tint/alpha 绘制 */
+    private void drawLucide(Canvas c, int which, float cx, float cy, float size, int tint, float a) {
+        try {
+            android.graphics.drawable.Drawable d;
+            if (which == 0) {
+                if (icHeadphones == null) icHeadphones = getContext().getDrawable(R.drawable.ic_headphones);
+                d = icHeadphones;
+            } else if (which == 1) {
+                if (icPencil == null) icPencil = getContext().getDrawable(R.drawable.ic_pencil);
+                d = icPencil;
+            } else {
+                if (icBluetooth == null) icBluetooth = getContext().getDrawable(R.drawable.ic_bluetooth);
+                d = icBluetooth;
+            }
+            if (d == null) return;
+            d = d.mutate();
+            d.setTint(tint);
+            d.setAlpha((int) (255 * clamp01(a)));
+            int half = (int) (size / 2f);
+            d.setBounds((int) (cx - half), (int) (cy - half), (int) (cx + half), (int) (cy + half));
+            d.draw(c);
+        } catch (Throwable ignored) {}
     }
 
     /** 耳机图标：上半弧头梁 + 左右耳罩 */

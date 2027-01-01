@@ -128,8 +128,7 @@ public class IslandActions {
             MediaController mc = mediaCtl;
             if (mc == null) return;
             mc.getTransportControls().skipToPrevious();
-            ctl.songPosition = 0;
-            ctl.positionStamp = SystemClock.elapsedRealtime();
+            // 不再把进度砸到 0：等播放器回调新 PlaybackState 一次到位，避免底部进度来回跳闪
             ctl.notifyChanged();
         } catch (Throwable ignored) {}
     }
@@ -146,8 +145,6 @@ public class IslandActions {
             MediaController mc = mediaCtl;
             if (mc == null) return;
             mc.getTransportControls().skipToNext();
-            ctl.songPosition = 0;
-            ctl.positionStamp = SystemClock.elapsedRealtime();
             ctl.notifyChanged();
         } catch (Throwable ignored) {}
     }
