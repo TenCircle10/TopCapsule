@@ -172,7 +172,7 @@ public class IslandView extends View implements IslandController.Host {
     private boolean dualSwapped = false;
     private boolean dotTap = false;
     private float dualLeftCx = 0f, dualRightCx = 0f, dualFullW = 0f;
-    private float dualDotD = dp(12f);
+    private float dualDotD = dp(34f);
     private android.view.VelocityTracker swipeVt;
     /** 收起/展开动画进行中：直接由宽度 wS 弹簧驱动卷轴开合，避免双弹簧叠加导致展不到目标宽度 */
     private boolean hideAnimating = false;
@@ -532,8 +532,8 @@ public class IslandView extends View implements IslandController.Host {
         float alpha = clamp01((float) aS.position);
         // 双岛：热区覆盖主胶囊与小圆球，点圆球可横向互换
         if (!expanded && ctl.secondaryState != IslandController.ST_NONE && alpha > 0.06f) {
-            float le = Math.min(dualLeftCx - dualFullW / 2f, dualRightCx - dualDotD / 2f) - dp(10);
-            float re = Math.max(dualLeftCx + dualDotD / 2f, dualRightCx + dualFullW / 2f) + dp(10);
+            float le = dualLeftCx - dualDotD / 2f - dp(10);
+            float re = dualRightCx + dualFullW / 2f + dp(10);
             float th = Math.max(curH + dp(32), dp(60));
             if (le >= re || !visibleTarget()) {
                 whost.onContentFrame(0f, 0f, 0f, 0f);
@@ -1038,26 +1038,29 @@ public class IslandView extends View implements IslandController.Host {
         drawOneIsland(canvas, s, overall, curW, pillCx);
     }
 
-    /** 双灵动岛：左槽原胶囊、右槽小圆球；点击圆球左右互换大小，槽位中心保持不变 */
+    /**
+     * 双灵动岛：中心永远是一枚完整胶囊，其左侧一枚直径等于胶囊厚度的圆球。
+     * 点圆球后：原中心胶囊缩成左侧圆球，新胶囊原地占据中心；点屏幕其他位置归位。
+     */
     private void drawDualIslands(Canvas canvas) {
-        float fullW = Math.max(idleW(), curW);
-        float dotD = dp(12);
-        float gap = dp(9);
-        float total = fullW + gap + dotD;
-        float anchor = centerXFor(total);
-        float cxl = anchor - total / 2f + fullW / 2f;
-        float cxr = anchor + total / 2f - dotD / 2f;
-        dualLeftCx = cxl; dualRightCx = cxr; dualDotD = dotD; dualFullW = fullW;
+        float fullW = Math.max(idleW(), curW)
+                * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
+        float ballD = idleH();
+        float gap = dp(8);
+        float cxc = centerXFor(fullW + ballD + gap * 2f);
+        float bxc = cxc - fullW / 2f - gap - ballD / 2f;
+        dualLeftCx = bxc; dualRightCx = cxc; dualFullW = fullW; dualDotD = ballD;
         float p = clamp01((float) dualSwapS.position);
-        float wl = fullW + (dotD - fullW) * p;
-        float wr = dotD + (fullW - dotD) * p;
+        float mid = (float) Math.sin(Math.PI * p);
+        float cw = fullW * (1f - 0.18f * mid);   // 交换瞬间中心胶囊轻微收腰回弹
+        float bd = ballD * (1f + 0.22f * mid);   // 左侧圆球同步鼓起
         float overall = clamp01((float) aS.position);
         if (overall <= 0.004f) return;
         float cy = pillTop + idleH() / 2f;
-        if (wl > dotD * 2.2f) drawOneIsland(canvas, ctl.state, overall, wl, cxl);
-        else drawSatelliteDot(canvas, cxl, cy, dotD, dualDotColor(ctl.state), overall);
-        if (wr > dotD * 2.2f) drawOneIsland(canvas, ctl.secondaryState, overall, wr, cxr);
-        else drawSatelliteDot(canvas, cxr, cy, dotD, dualDotColor(ctl.secondaryState), overall);
+        int centerState = p < 0.5f ? ctl.state : ctl.secondaryState;
+        int ballState = p < 0.5f ? ctl.secondaryState : ctl.state;
+        drawOneIsland(canvas, centerState, overall, cw, cxc);
+        drawSatelliteDot(canvas, bxc, cy, bd, dualDotColor(ballState), overall);
     }
 
     private int dualDotColor(int state) {
@@ -2751,10 +2754,9 @@ public class IslandView extends View implements IslandController.Host {
                 downY = y;
                 dotTap = false;
                 if (!expanded && ctl.secondaryState != IslandController.ST_NONE) {
-                    float p = clamp01((float) dualSwapS.position);
-                    float dotX = p < 0.5f ? dualRightCx : dualLeftCx;
-                    if (Math.abs(x - dotX) < dp(18)
-                            && Math.abs(y - (pillTop + idleH() / 2f)) < dp(28)) {
+                    float dotX = dualLeftCx;
+                    if (Math.abs(x - dotX) < dualDotD * 0.8f
+                            && Math.abs(y - (pillTop + idleH() / 2f)) < dualDotD * 0.9f) {
                         dotTap = true;
                         return true;
                     }
@@ -3024,6 +3026,7 @@ public class IslandView extends View implements IslandController.Host {
                         } else {
                             applyHideSprings();
                             hideAnimating = true;
+                            ctl.secondaryState = IslandController.ST_NONE;
                             ui.removeCallbacks(autoCollapseRun);
                             wS.jumpTo(Math.max(dp(2), idleW() * (1f - p)));
                             wS.setTarget(0f);

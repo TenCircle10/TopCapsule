@@ -261,10 +261,24 @@ public class IslandNotificationListener extends NotificationListenerService {
         java.util.regex.Matcher m = TOMATO_TIME.matcher(txt);
         if (!m.find()) return;
         String remain = m.group(1) + ":" + m.group(2);
+        // 阶段只看标题，避免正文/副标题里的「休息」按钮文案把专注误判成休息；
+        // 且优先匹配「专注 / focus」，命中不了才看「休息 / break」
+        StringBuilder titleSb = new StringBuilder();
+        if (n.extras != null) {
+            CharSequence t1 = n.extras.getCharSequence(Notification.EXTRA_TITLE);
+            CharSequence t2 = n.extras.getCharSequence(Notification.EXTRA_TITLE_BIG);
+            if (t1 != null) titleSb.append(t1).append(' ');
+            if (t2 != null) titleSb.append(t2).append(' ');
+        }
         String phase = null;
+        String head = titleSb.toString().toLowerCase(java.util.Locale.ROOT);
         String low = txt.toLowerCase(java.util.Locale.ROOT);
-        if (low.contains("休息") || low.contains("break")) phase = "休息";
+        if (head.contains("专注") || head.contains("focus")) phase = "专注";
+        else if (head.contains("休息") || head.contains("break")) phase = "休息";
         else if (low.contains("专注") || low.contains("focus")) phase = "专注";
+        else if (low.contains("休息") || low.contains("break")) phase = "休息";
+        try { Diag.log("Tomato", "phase=" + phase + " remain=" + remain + " title=" + titleSb); }
+        catch (Throwable ignored) {}
 
         IslandController ctl = IslandController.get();
         boolean changed = !remain.equals(ctl.tomatoRemain)
