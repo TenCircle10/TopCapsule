@@ -419,17 +419,16 @@ public class IslandView extends View implements IslandController.Host {
         curH = (float) hS.position;
         curR = (float) rS.position;
         // 收起到一定宽度后开始「边往上走边渐隐」，像退回上方状态栏
-        float hideBase = Math.max(dp(1), lastCollapsedW > 0 ? lastCollapsedW : idleW());
-        float fadeTop = hideBase * 0.55f;
+        // hideBase 仅用于日志诊断前的宽度基准，渐隐统一走 swipeFadeStart()
         float vanishW = dp(24);
-        riseOut = hideAnimating
-                ? clamp01((fadeTop - (float) wS.position) / Math.max(dp(1), fadeTop - vanishW)) : 0f;
-        // 跟手阶段同样处理：窄于阈值即上浮渐隐，在 24dp 前完全淡出，绝不留下竖条
-        float followW = (float) wS.position * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
         float fs = swipeFadeStart();
-        swipeFade = (!expanded && swipeActive)
-                ? clamp01((fs - followW) / Math.max(dp(1), fs - vanishW)) : 0f;
-        float lift = Math.max(riseOut, swipeFade);
+        float followW = (float) wS.position * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
+        // 跟手与松手收拢共用同一条「上浮渐隐」曲线，切换瞬间 alpha / 上移量完全连续
+        float shrinkW = hideAnimating ? (float) wS.position : followW;
+        float lift = (!expanded && (swipeActive || hideAnimating))
+                ? clamp01((fs - shrinkW) / Math.max(dp(1), fs - vanishW)) : 0f;
+        swipeFade = swipeActive ? lift : 0f;
+        riseOut = hideAnimating ? lift : 0f;
         pillTop = computePillTop() - dp(18) * lift;
 
         // 隐藏态向外滑唤出时，视图整体 alpha 也要跟手，否则 drawFrame 画出来也会被 View alpha 抹掉
@@ -1045,8 +1044,8 @@ public class IslandView extends View implements IslandController.Host {
     private void drawDualIslands(Canvas canvas) {
         float fullW = Math.max(idleW(), curW)
                 * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
-        float ballD = idleH();
-        float gap = dp(8);
+        float ballD = idleH() * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
+        float gap = dp(8) * (swipeActive ? Math.max(0.02f, 1f - swipeProgress) : 1f);
         float cxc = centerXFor(fullW + ballD + gap * 2f);
         float bxc = cxc - fullW / 2f - gap - ballD / 2f;
         dualLeftCx = bxc; dualRightCx = cxc; dualFullW = fullW; dualDotD = ballD;
@@ -3008,7 +3007,7 @@ public class IslandView extends View implements IslandController.Host {
                     float dir = downX < pillCx ? 1f : -1f;
                     float inwardV = vx * dir;
                     boolean fastFling = inwardV > 420f;
-                    boolean fired = swipeProgress > 0.36f || fastFling;
+                    boolean fired = swipeProgress > (swipeFromEdge ? 0.22f : 0.36f) || fastFling;
                     float p = swipeProgress;
                     float fadeAtRelease = swipeFade;
                     swipeProgress = 0f;
@@ -3030,19 +3029,19 @@ public class IslandView extends View implements IslandController.Host {
                             ui.removeCallbacks(autoCollapseRun);
                             wS.jumpTo(Math.max(dp(2), idleW() * (1f - p)));
                             wS.setTarget(0f);
-                            wS.kick(-Math.min(900f, Math.max(0f, inwardV)));
+                            wS.kick(-Math.min(400f, Math.max(0f, inwardV)));
                         }
                     } else {
-                        // 未达阈值：果冻式 Q 弹归位，宽高与透明度同步弹回，无闪跳
-                        applyBounceSprings();
+                        // 未达阈值：从当前宽度平滑回弹，不骤缩成窄条、不猛弹，避免「卡一下又弹回」
+                        applyCloseSprings();
                         retargetAll();
                         float baseW = expanded ? curW : idleW();
                         wS.jumpTo(Math.max(dp(8), baseW * (1f - p)));
                         wS.setTarget(baseW);
-                        wS.kick(dir * dp(150));
-                        hS.jumpTo(curH * (1f + 0.12f * p));
-                        hS.kick(-dp(70));
-                        aS.jumpTo(Math.max(0.06f, 1f - fadeAtRelease));
+                        wS.kick(dir * dp(45));
+                        hS.jumpTo(curH * (1f + 0.12f * p * (1f - 0.35f * p)));
+                        hS.setTarget(expanded ? curH : idleH());
+                        aS.jumpTo(Math.max(0.02f, 1f - fadeAtRelease));
                         aS.setTarget(1f);
                     }
                     startLoop();
