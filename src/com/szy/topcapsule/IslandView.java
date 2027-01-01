@@ -58,7 +58,8 @@ public class IslandView extends View implements IslandController.Host {
     }
 
     private static final int ICON_PLAY = 1, ICON_PAUSE = 2, ICON_PREV = 3, ICON_NEXT = 4,
-            ICON_TORCH = 5, ICON_MOON = 6, ICON_LOCK = 12;
+            ICON_TORCH = 5, ICON_MOON = 6, ICON_LOCK = 12,
+            ICON_SHOT = 13, ICON_SUN_PLUS = 14, ICON_SUN_MINUS = 15;
 
     private final SettingsStore st;
     private final IslandController ctl = IslandController.get();
@@ -71,6 +72,9 @@ public class IslandView extends View implements IslandController.Host {
     private final Spring aS = new Spring(0f);
     private final Spring cS = new Spring(0f);
     private final Spring eS = new Spring(0f);
+    /** 水平中心弹簧：空闲小胶囊可贴近屏幕边缘，展开时平滑回到卡片不出界的位置 */
+    private final Spring xS = new Spring(0f);
+    private boolean xInit = false;
 
     private float pillTop;
     private float pillCx;
@@ -131,6 +135,9 @@ public class IslandView extends View implements IslandController.Host {
     private boolean seekDrag;
     /** 本组手势已经用来拉通知栏，别再当点击处理 */
     private boolean shadeFired;
+    /** 空闲时直接拖动胶囊调整位置 */
+    private boolean dragMove;
+    private float dragBaseOffX, dragBaseOffY;
     private float seekFrac;
     private long lastTapTime = 0;
     private float lastTapX, lastTapY;
@@ -201,6 +208,9 @@ public class IslandView extends View implements IslandController.Host {
     /** 字号按用户缩放设置换算 */
     private float spx(float sp) { return dp(sp * st.fontScale()); }
 
+    /** 当前界面语言对应的文案 */
+    private String tr(String s) { return Loc.t(getContext(), s); }
+
     // ================= 动画循环 =================
 
     private void startLoop() {
@@ -238,6 +248,7 @@ public class IslandView extends View implements IslandController.Host {
         moving |= !aS.step(dt);
         moving |= !cS.step(dt);
         moving |= !eS.step(dt);
+        moving |= !xS.step(dt);
 
         int s = ctl.state;
         if (s != IslandController.ST_NONE && !expanded && ctl.stateUntil > 0
@@ -254,12 +265,14 @@ public class IslandView extends View implements IslandController.Host {
         pillTop = computePillTop();
 
         setAlpha(clamp01((float) aS.position));
-        pillCx = centerX();
+        pillCx = (float) xS.position;
         syncTouchArea();
         invalidate();
 
-        // 液态玻璃：只要屏幕上有可见像素就持续驱动高光流动；息屏/隐藏后随透明度归零自动停
-        if (st.theme() == SettingsStore.THEME_LIQUID && clamp01((float) aS.position) > 0.02f
+        // 液态玻璃：只要屏幕上有可见像素就持续驱动高光流动；息屏/隐藏/强度为 0 后自动停
+        if (st.themeForApp(ctl.foregroundPkg) == SettingsStore.THEME_LIQUID
+                && st.lgIntensity() > 0.001f
+                && clamp01((float) aS.position) > 0.02f
                 && whost.isScreenOn()) moving = true;
         boolean live = (s == IslandController.ST_MUSIC && ctl.playing) || seekDrag;
         if (!moving && !live) {
@@ -277,11 +290,17 @@ public class IslandView extends View implements IslandController.Host {
             if (s == IslandController.ST_TIMER && !ctl.timerPaused) ui.postDelayed(this, 500);
             if (s == IslandController.ST_TIMER_DONE) ui.postDelayed(this, 500);
             if (s == IslandController.ST_NONE && st.clockEnabled()) {
-                long now = System.currentTimeMillis();
-                ui.postDelayed(this, 60000L - (now % 60000L) + 80L);
+                ui.postDelayed(this, nextClockDelay());
             }
         }
     };
+
+    /** 空闲时钟下一次刷新延迟：显示秒时对齐到下一秒，否则对齐到下一分钟 */
+    private long nextClockDelay() {
+        long now = System.currentTimeMillis();
+        if (st.clockSeconds()) return 1000L - (now % 1000L) + 30L;
+        return 60000L - (now % 60000L) + 80L;
+    }
 
     /** 面板/胶囊仍在显示、且状态没有切换时才继续刷新 */
     private boolean idleClockShowing() {
@@ -295,8 +314,7 @@ public class IslandView extends View implements IslandController.Host {
             ui.removeCallbacks(staticRefresh);
             long delay = 450;
             if (s == IslandController.ST_NONE && st.clockEnabled()) {
-                long now = System.currentTimeMillis();
-                delay = 60000L - (now % 60000L) + 80L;
+                delay = nextClockDelay();
             }
             ui.postDelayed(staticRefresh, delay);
         }
@@ -309,14 +327,15 @@ public class IslandView extends View implements IslandController.Host {
         return sb + dp(2) + dp(st.offsetY());
     }
 
-    /** 药丸中心（绘制窗口坐标）。窗口原点固定、宽度固定，所以这个值只随横向偏移变化 */
-    private float centerX() {
+    /**
+     * 药丸中心（绘制窗口坐标）：按目标内容宽度夹取，保证内容不出屏幕。
+     * 空闲胶囊较窄，因此横向可移动范围明显更大；展开成卡片时由 xS 弹簧平滑归位。
+     */
+    private float centerXFor(float contentW) {
         float base = winW > 0 ? winW : (getWidth() > 0 ? getWidth() : 1);
-        // 用「最大卡片宽度」做夹取，而不是当前宽度：
-        // 当前宽度在收放动画里一直在变，拿它夹会让中心跟着动，等于换了个方式继续弹。
-        float maxCard = Math.min(dp(358), base - dp(20));
-        float half = maxCard / 2f + dp(2);
+        float half = Math.max(1f, contentW) / 2f + dp(2);
         float cx = base / 2f + dp(st.offsetX());
+        if (base - half < half) return base / 2f;
         return Math.max(half, Math.min(base - half, cx));
     }
 
@@ -361,16 +380,30 @@ public class IslandView extends View implements IslandController.Host {
         return Math.max(dp(30), Math.min(dp(40), base));
     }
 
-    /** 空闲胶囊文字：时间，可选日期与星期 */
+    /** 空闲胶囊文字：时间（12/24 小时制、可选秒），可选日期与星期（多种日期格式） */
     private String clockLabel() {
-        java.util.Calendar cal = java.util.Calendar.getInstance();
-        String t = String.format(java.util.Locale.getDefault(), "%02d:%02d",
-                cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE));
+        java.util.Date now = new java.util.Date();
+        java.util.Locale loc = Loc.locale(getContext());
+        String tp = (st.clock12h() ? "h:mm a" : "HH:mm") + (st.clockSeconds() ? ":ss" : "");
+        String t = new java.text.SimpleDateFormat(tp, loc).format(now);
         if (!st.clockDate()) return t;
-        String[] wd = {"日", "一", "二", "三", "四", "五", "六"};
-        return t + "  " + (cal.get(java.util.Calendar.MONTH) + 1) + "/"
-                + cal.get(java.util.Calendar.DAY_OF_MONTH) + " 周"
-                + wd[cal.get(java.util.Calendar.DAY_OF_WEEK) - 1];
+        boolean en = Loc.isEn(getContext());
+        String dp;
+        switch (st.dateFormat()) {
+            case 1:
+                dp = new java.text.SimpleDateFormat(en ? "MMM d, EEE" : "M月d日 EEE", loc).format(now);
+                break;
+            case 2:
+                dp = new java.text.SimpleDateFormat("yyyy-MM-dd", loc).format(now);
+                break;
+            case 3:
+                dp = new java.text.SimpleDateFormat("M/d", loc).format(now);
+                break;
+            default:
+                dp = new java.text.SimpleDateFormat("M/d EEE", loc).format(now);
+                break;
+        }
+        return t + "  " + dp;
     }
 
     /** 按白名单/黑名单过滤当前前台应用 */
@@ -411,7 +444,7 @@ public class IslandView extends View implements IslandController.Host {
                 case IslandController.ST_CHARGING: {
                     // 宽度跟着文字走，短文案不该撑出一条空荡荡的长胶囊
                     int lvl = ctl.batteryLevel;
-                    String lbl = (ctl.fastCharge ? "快速充电" : "正在充电")
+                    String lbl = tr(ctl.fastCharge ? "快速充电" : "正在充电")
                             + (lvl >= 0 ? " " + lvl + "%" : "");
                     tw = Math.max(tw, fitWidth(lbl, 12.5f, 14 + 7 + 16, 120, 240));
                     th = Math.max(th, dp(38));
@@ -419,7 +452,7 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 case IslandController.ST_TIMER: tw = Math.max(tw, scaled(122)); th = Math.max(th, dp(38)); break;
                 case IslandController.ST_NOTIF: {
-                    String t = ctl.notifTitle == null ? "新通知" : ctl.notifTitle.toString();
+                    String t = ctl.notifTitle == null ? tr("新通知") : ctl.notifTitle.toString();
                     tw = Math.max(tw, fitWidth(t, 12f, 20 + 8 + 18, 150, 286));
                     th = Math.max(th, dp(38));
                     break;
@@ -439,6 +472,8 @@ public class IslandView extends View implements IslandController.Host {
         aS.setTarget(visibleTarget() ? 1f : 0f);
         cS.setTarget(visibleTarget() && (s != IslandController.ST_NONE || expanded) ? 1f : 0f);
         eS.setTarget(expanded ? 1f : 0f);
+        float cxTarget = centerXFor(tw);
+        if (!xInit) { xS.jumpTo(cxTarget); xInit = true; } else { xS.setTarget(cxTarget); }
         startLoop();
     }
 
@@ -479,7 +514,8 @@ public class IslandView extends View implements IslandController.Host {
     // ================= 主题 =================
 
     private void resolveTheme() {
-        theme = st.theme();
+        // 分应用外观：当前前台应用可覆盖主题与强调色，未设置时回退到全局
+        theme = st.themeForApp(ctl.foregroundPkg);
         switch (theme) {
             case SettingsStore.THEME_LIGHT:
                 colText = 0xFF0B0B0F;
@@ -522,7 +558,7 @@ public class IslandView extends View implements IslandController.Host {
                 colHair = 0x16FFFFFF;
                 break;
         }
-        accentUi = st.accentColor();
+        accentUi = st.accentForApp(ctl.foregroundPkg);
     }
 
     /** 药丸底色（含渐变）。缓存 shader，按主题/主色/高度失效。 */
@@ -714,7 +750,8 @@ public class IslandView extends View implements IslandController.Host {
         float a = clamp01((float) cS.position);
         float overall = clamp01((float) aS.position);
         if (overall <= 0.004f) return;
-        pillCx = centerX();
+        if (!xInit) { xS.jumpTo(centerXFor(curW > 0 ? curW : idleW())); xInit = true; }
+        pillCx = (float) xS.position;
 
         // 不再做挤压拉伸：宽度弹簧超调时会画出超过窗口的宽度而被窗口裁掉，
         // 这正是之前“抽一下”的来源。现在形变完全由宽高弹簧本身负责。
@@ -798,8 +835,11 @@ public class IslandView extends View implements IslandController.Host {
     private float lgRimH = -1f, lgFringeW = -1f;
     private final RectF rect2 = new RectF();
 
-    /** 液态玻璃质感：半透明冰蓝底上叠加缓慢游走的光斑、周期性斜向扫光与折射边缘 */
+    /** 液态玻璃质感：半透明冰蓝底上叠加缓慢游走的光斑、周期性斜向扫光与折射边缘；强度/速度可调 */
     private void drawLiquidGlass(Canvas c, RectF r, float a) {
+        float inten = Math.max(0f, st.lgIntensity());
+        if (inten <= 0.001f) return;
+        float spd = st.lgSpeed();
         if (lgBlobA == null) {
             lgBlobA = new RadialGradient(0, 0, dp(96),
                     new int[]{0x66FFFFFF, 0x1AFFFFFF, 0x00FFFFFF}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
@@ -816,8 +856,12 @@ public class IslandView extends View implements IslandController.Host {
         }
         float w = r.width(), h = r.height();
         if (w <= 0 || h <= 0) return;
-        float tSec = (android.os.SystemClock.uptimeMillis() % 600000L) / 1000f;
+        float baseSec = (android.os.SystemClock.uptimeMillis() % 600000L) / 1000f;
+        float tSec = baseSec * spd;
         float aa = clamp01(a);
+        // 强度同时对透明度与体积起作用：0.5 减半，1.0 为默认，>1 让光斑与扫光更饱满
+        float ga = clamp01(aa * Math.min(1.25f, inten));
+        float grow = 0.70f + 0.36f * inten;
         int save = c.save();
         c.clipPath(path);
         p.setStyle(Paint.Style.FILL);
@@ -827,29 +871,29 @@ public class IslandView extends View implements IslandController.Host {
         c.translate(0, r.top);
         c.clipRect(r.left, 0, r.right, dp(60));
         p.setShader(lgTopLight);
-        p.setAlpha((int) (255 * aa));
+        p.setAlpha((int) (255 * ga));
         c.drawRect(r.left, 0, r.right, dp(60), p);
         c.restoreToCount(s2);
 
         // 2) 三团缓慢游走的光斑：白 / 冰蓝 / 淡紫，模拟液体内部折射
         drawBlob(c, lgBlobA, r.left + w * (0.26f + 0.12f * (float) Math.sin(tSec * 0.62f)),
-                r.top + h * (0.30f + 0.16f * (float) Math.cos(tSec * 0.47f)), dp(96), aa);
+                r.top + h * (0.30f + 0.16f * (float) Math.cos(tSec * 0.47f)), dp(96 * grow), ga);
         drawBlob(c, lgBlobB, r.left + w * (0.74f + 0.10f * (float) Math.sin(tSec * 0.53f + 1.3f)),
-                r.top + h * (0.64f + 0.14f * (float) Math.cos(tSec * 0.39f + 0.7f)), dp(76), aa);
+                r.top + h * (0.64f + 0.14f * (float) Math.cos(tSec * 0.39f + 0.7f)), dp(76 * grow), ga);
         drawBlob(c, lgBlobC, r.left + w * (0.52f + 0.16f * (float) Math.sin(tSec * 0.33f + 2.4f)),
-                r.top + h * (0.20f + 0.10f * (float) Math.cos(tSec * 0.58f + 1.9f)), dp(64), aa);
+                r.top + h * (0.20f + 0.10f * (float) Math.cos(tSec * 0.58f + 1.9f)), dp(64 * grow), ga);
 
-        // 3) 斜向扫光带：约每 6 秒从左上滑过面板一次
+        // 3) 斜向扫光带：速度可调，默认约每 6.2 秒从左上滑过面板一次
         float period = 6.2f;
         float ph = (tSec % period) / period;
-        float bandW = dp(80);
+        float bandW = dp(80 * (0.72f + 0.34f * inten));
         float travel = w + h * 0.5f + bandW;
         float sx = r.left - bandW - h * 0.25f + travel * ph;
         int s3 = c.save();
         c.rotate(-24f, r.centerX(), r.centerY());
         c.translate(sx, r.top - dp(10));
         p.setShader(lgSweep);
-        p.setAlpha((int) (255 * aa * 0.85f));
+        p.setAlpha((int) (255 * ga * 0.85f * Math.min(1.18f, 0.50f + 0.50f * inten)));
         c.drawRect(0, 0, bandW, h + dp(20), p);
         c.restoreToCount(s3);
 
@@ -858,7 +902,7 @@ public class IslandView extends View implements IslandController.Host {
         c.translate(0, r.bottom - dp(46));
         c.clipRect(r.left, 0, r.right, dp(46));
         p.setShader(lgBottomShade);
-        p.setAlpha((int) (255 * aa));
+        p.setAlpha((int) (255 * aa * Math.min(1f, 0.4f + 0.6f * inten)));
         c.drawRect(r.left, 0, r.right, dp(46), p);
         c.restoreToCount(s4);
 
@@ -879,14 +923,14 @@ public class IslandView extends View implements IslandController.Host {
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(Math.max(1f, dp(1.2f)));
         p.setShader(lgRim);
-        p.setAlpha((int) (255 * aa));
+        p.setAlpha((int) (255 * ga));
         rect2.set(inset, inset, w - inset, h - inset);
         int s5 = c.save();
         c.translate(r.left, r.top);
         c.drawRoundRect(rect2, Math.max(1f, curR - inset), Math.max(1f, curR - inset), p);
         p.setStrokeWidth(Math.max(1f, dp(0.9f)));
         p.setShader(lgFringe);
-        p.setAlpha((int) (255 * aa * 0.75f));
+        p.setAlpha((int) (255 * ga * 0.75f));
         rect2.set(dp(2.4f), dp(2.4f), w - dp(2.4f), h - dp(2.4f));
         c.drawRoundRect(rect2, Math.max(1f, curR - dp(2.4f)), Math.max(1f, curR - dp(2.4f)), p);
         c.restoreToCount(s5);
@@ -924,7 +968,7 @@ public class IslandView extends View implements IslandController.Host {
                 float tLeft = artR.right + dp(9);
                 float tRight = right - dp(8) - barsW - dp(6);
                 float maxW = Math.max(dp(10), tRight - tLeft);
-                text(c, ctl.trackTitle == null ? "正在播放" : ctl.trackTitle, tLeft, cy, 11.5f,
+                text(c, ctl.trackTitle == null ? tr("正在播放") : ctl.trackTitle, tLeft, cy, 11.5f,
                         colText, true, Paint.Align.LEFT, a, maxW);
 
                 float ex = right - dp(10);
@@ -952,7 +996,7 @@ public class IslandView extends View implements IslandController.Host {
                 float d = dp(20);
                 float iw = d + dp(8);
                 float sp = 12f;
-                String title = ctl.notifTitle == null ? "新通知" : ctl.notifTitle.toString();
+                String title = ctl.notifTitle == null ? tr("新通知") : ctl.notifTitle.toString();
                 float tw = widthOf(title, sp, true);
                 float maxTw = (right - left) - iw - dp(14);
                 if (tw > maxTw) tw = Math.max(dp(12), maxTw);
@@ -964,28 +1008,28 @@ public class IslandView extends View implements IslandController.Host {
             }
             case IslandController.ST_CHARGING: {
                 int lvl = ctl.batteryLevel;
-                String lbl = (ctl.fastCharge ? "快速充电" : "正在充电")
+                String lbl = tr(ctl.fastCharge ? "快速充电" : "正在充电")
                         + (lvl >= 0 ? " " + lvl + "%" : "");
                 drawIconText(c, ICON_BOLT, lbl, pillCx, cy, 12.5f, 0xFF32D74B, colText, a);
                 break;
             }
             case IslandController.ST_VOLUME: {
-                String lbl = ctl.ringerMode == android.media.AudioManager.RINGER_MODE_SILENT ? "静音"
-                        : ctl.ringerMode == android.media.AudioManager.RINGER_MODE_VIBRATE ? "振动" : "响铃";
+                String lbl = ctl.ringerMode == android.media.AudioManager.RINGER_MODE_SILENT ? tr("静音")
+                        : ctl.ringerMode == android.media.AudioManager.RINGER_MODE_VIBRATE ? tr("振动") : tr("响铃");
                 drawIconText(c, ICON_BELL, lbl, pillCx, cy, 12.5f, colText, colText, a);
                 break;
             }
             case IslandController.ST_HEADSET: {
-                drawIconText(c, ICON_HEADSET, "耳机已连接", pillCx, cy, 12f, 0xFF30D158, colText, a);
+                drawIconText(c, ICON_HEADSET, tr("耳机已连接"), pillCx, cy, 12f, 0xFF30D158, colText, a);
                 break;
             }
             case IslandController.ST_FLASHLIGHT: {
-                drawIconText(c, ICON_TORCH, ctl.torchOn ? "手电筒已开" : "手电筒已关",
+                drawIconText(c, ICON_TORCH, tr(ctl.torchOn ? "手电筒已开" : "手电筒已关"),
                         pillCx, cy, 12f, ctl.torchOn ? 0xFFFFD60A : colSub, colText, a);
                 break;
             }
             case IslandController.ST_TIMER_DONE: {
-                drawIconText(c, ICON_CHECK, "计时结束", pillCx, cy, 12.5f, 0xFF30D158, colText, a);
+                drawIconText(c, ICON_CHECK, tr("计时结束"), pillCx, cy, 12.5f, 0xFF30D158, colText, a);
                 break;
             }
             default:
@@ -1060,7 +1104,7 @@ public class IslandView extends View implements IslandController.Host {
         btns.clear();
         accentUi = s == IslandController.ST_MUSIC ? ctl.accentColor
                 : s == IslandController.ST_NOTIF ? (ctl.notifAccent | 0xFF000000)
-                : st.accentColor();
+                : st.accentForApp(ctl.foregroundPkg);
         float left = pillCx - curW / 2f, top = pillTop, w = curW, h = curH;
         float pad = dp(18);
 
@@ -1070,7 +1114,7 @@ public class IslandView extends View implements IslandController.Host {
                 break;
             }
             case IslandController.ST_TIMER: {
-                text(c, "计时器", left + pad, top + dp(22), 10.5f, colSub, false,
+                text(c, tr("计时器"), left + pad, top + dp(22), 10.5f, colSub, false,
                         Paint.Align.LEFT, a, w - 2 * pad);
                 text(c, fmtTimer(), left + w / 2f, top + dp(88), 40f, colText, true,
                         Paint.Align.CENTER, a, w - 2 * pad);
@@ -1090,11 +1134,11 @@ public class IslandView extends View implements IslandController.Host {
 
                 float by = top + dp(166);
                 btns.add(mkBtn(left + pad, by - dp(15), dp(84), dp(30),
-                        ctl.timerPaused ? "继续" : "暂停", 0,
+                        tr(ctl.timerPaused ? "继续" : "暂停"), 0,
                         new Runnable() { public void run() { IslandActions.timerToggle(); } }, false));
-                btns.add(mkBtn(left + pad + dp(92), by - dp(15), dp(74), dp(30), "+1 分钟", 0,
+                btns.add(mkBtn(left + pad + dp(92), by - dp(15), dp(74), dp(30), tr("+1 分钟"), 0,
                         new Runnable() { public void run() { IslandActions.timerAddMinute(); } }, false));
-                btns.add(mkBtn(left + w - pad - dp(70), by - dp(15), dp(70), dp(30), "取消", 0,
+                btns.add(mkBtn(left + w - pad - dp(70), by - dp(15), dp(70), dp(30), tr("取消"), 0,
                         new Runnable() { public void run() { IslandActions.timerCancel(); } }, true));
                 drawBtnRow(c, a);
                 break;
@@ -1103,7 +1147,7 @@ public class IslandView extends View implements IslandController.Host {
                 float iy = top + dp(24);
                 float d = dp(26);
                 drawNotifIcon(c, left + pad + d / 2f, iy, d, a);
-                text(c, ctl.notifApp == null ? "通知" : ctl.notifApp, left + pad + d + dp(9), iy,
+                text(c, ctl.notifApp == null ? tr("通知") : ctl.notifApp, left + pad + d + dp(9), iy,
                         11f, colSub, false, Paint.Align.LEFT, a, w - 2 * pad - d - dp(12));
 
                 text(c, ctl.notifTitle == null ? "" : ctl.notifTitle, left + pad, top + dp(58),
@@ -1143,7 +1187,7 @@ public class IslandView extends View implements IslandController.Host {
                         btns.add(bb);
                     }
                 } else {
-                    btns.add(mkBtnAccent(left + pad, by - dp(15), w - 2 * pad, dp(30), "打开", 0,
+                    btns.add(mkBtnAccent(left + pad, by - dp(15), w - 2 * pad, dp(30), tr("打开"), 0,
                             new Runnable() {
                                 public void run() {
                                     try { if (ctl.notifIntent != null) ctl.notifIntent.send(); } catch (Throwable ignored) {}
@@ -1170,13 +1214,13 @@ public class IslandView extends View implements IslandController.Host {
                 p.setStrokeCap(Paint.Cap.BUTT);
 
                 text(c, lvl + "%", cxm, cym, 24f, colText, true, Paint.Align.CENTER, a, rr * 2);
-                text(c, ctl.fastCharge ? "快速充电中" : "正在充电", cxm, top + dp(152), 12f,
+                text(c, tr(ctl.fastCharge ? "快速充电中" : "正在充电"), cxm, top + dp(152), 12f,
                         colSub, false, Paint.Align.CENTER, a, w - 2 * pad);
                 break;
             }
             case IslandController.ST_VOLUME: {
-                String m = ctl.ringerMode == android.media.AudioManager.RINGER_MODE_SILENT ? "静音模式"
-                        : ctl.ringerMode == android.media.AudioManager.RINGER_MODE_VIBRATE ? "振动模式" : "响铃模式";
+                String m = ctl.ringerMode == android.media.AudioManager.RINGER_MODE_SILENT ? tr("静音模式")
+                        : ctl.ringerMode == android.media.AudioManager.RINGER_MODE_VIBRATE ? tr("振动模式") : tr("响铃模式");
                 text(c, m, left + w / 2f, top + dp(34), 15f, colText, true, Paint.Align.CENTER, a, w - 2 * pad);
                 float py = top + dp(62);
                 setFill(colTrack, a);
@@ -1192,50 +1236,71 @@ public class IslandView extends View implements IslandController.Host {
             }
             case IslandController.ST_HEADSET: {
                 drawIcon(c, ICON_HEADSET, left + w / 2f, top + dp(52), dp(24), 0xFF30D158, a);
-                text(c, "耳机已连接", left + w / 2f, top + dp(96), 15f, colText, true,
+                text(c, tr("耳机已连接"), left + w / 2f, top + dp(96), 15f, colText, true,
                         Paint.Align.CENTER, a, w - 2 * pad);
-                text(c, "声音已切换到耳机", left + w / 2f, top + dp(118), 11.5f, colSub, false,
+                text(c, tr("声音已切换到耳机"), left + w / 2f, top + dp(118), 11.5f, colSub, false,
                         Paint.Align.CENTER, a, w - 2 * pad);
                 break;
             }
             case IslandController.ST_FLASHLIGHT: {
                 drawIcon(c, ICON_TORCH, left + w / 2f, top + dp(52), dp(24),
                         ctl.torchOn ? 0xFFFFD60A : colSub, a);
-                text(c, ctl.torchOn ? "手电筒已开启" : "手电筒已关闭", left + w / 2f, top + dp(96),
+                text(c, tr(ctl.torchOn ? "手电筒已开启" : "手电筒已关闭"), left + w / 2f, top + dp(96),
                         15f, colText, true, Paint.Align.CENTER, a, w - 2 * pad);
                 break;
             }
             case IslandController.ST_TIMER_DONE: {
                 drawIcon(c, ICON_CHECK, left + w / 2f, top + dp(52), dp(24), 0xFF30D158, a);
-                text(c, "计时结束", left + w / 2f, top + dp(96), 15f, colText, true,
+                text(c, tr("计时结束"), left + w / 2f, top + dp(96), 15f, colText, true,
                         Paint.Align.CENTER, a, w - 2 * pad);
                 break;
             }
             case IslandController.ST_QUICK: {
-                text(c, "快捷操作", left + pad, top + dp(20), 10.5f, colSub, false,
+                text(c, tr("快捷操作"), left + pad, top + dp(20), 10.5f, colSub, false,
                         Paint.Align.LEFT, a, w - 2 * pad);
 
+                // 第一排按钮由设置页「快捷面板按钮」决定，最多 3 个
+                java.util.List<String> q = st.quickButtons();
+                int qn = Math.max(1, q.size());
                 float rowY = top + dp(52);
                 float gapQ = dp(8);
-                float bwid = (w - 2 * pad - gapQ * 2) / 3f;
-                btns.add(mkBtn(left + pad, rowY - dp(17), bwid, dp(34),
-                        ctl.torchOn ? "关手电筒" : "手电筒", ICON_TORCH,
-                        new Runnable() { public void run() { IslandActions.setTorch(!ctl.torchOn); } }, false));
-                btns.add(mkBtn(left + pad + bwid + gapQ, rowY - dp(17), bwid, dp(34),
-                        "勿扰", ICON_MOON,
-                        new Runnable() { public void run() { IslandActions.toggleDnd(); } }, false));
-                btns.add(mkBtn(left + pad + (bwid + gapQ) * 2, rowY - dp(17), bwid, dp(34),
-                        "锁屏", ICON_LOCK,
-                        new Runnable() { public void run() { IslandActions.lockScreen(); } }, false));
+                float bwid = (w - 2 * pad - gapQ * (qn - 1)) / qn;
+                for (int i = 0; i < qn; i++) {
+                    String key = q.get(i);
+                    String lbl;
+                    int icon;
+                    Runnable act;
+                    if (SettingsStore.QB_DND.equals(key)) {
+                        lbl = tr("勿扰"); icon = ICON_MOON;
+                        act = new Runnable() { public void run() { IslandActions.toggleDnd(); } };
+                    } else if (SettingsStore.QB_LOCK.equals(key)) {
+                        lbl = tr("锁屏"); icon = ICON_LOCK;
+                        act = new Runnable() { public void run() { IslandActions.lockScreen(); } };
+                    } else if (SettingsStore.QB_SHOT.equals(key)) {
+                        lbl = tr("截屏"); icon = ICON_SHOT;
+                        act = new Runnable() { public void run() { IslandActions.takeScreenshot(); } };
+                    } else if (SettingsStore.QB_BRIGHT_UP.equals(key)) {
+                        lbl = tr("亮度 +"); icon = ICON_SUN_PLUS;
+                        act = new Runnable() { public void run() { IslandActions.brightnessStep(1); } };
+                    } else if (SettingsStore.QB_BRIGHT_DOWN.equals(key)) {
+                        lbl = tr("亮度 −"); icon = ICON_SUN_MINUS;
+                        act = new Runnable() { public void run() { IslandActions.brightnessStep(-1); } };
+                    } else {
+                        lbl = tr(ctl.torchOn ? "关手电筒" : "手电筒"); icon = ICON_TORCH;
+                        act = new Runnable() { public void run() { IslandActions.setTorch(!ctl.torchOn); } };
+                    }
+                    btns.add(mkBtn(left + pad + i * (bwid + gapQ), rowY - dp(17), bwid, dp(34),
+                            lbl, icon, act, false));
+                }
 
-                text(c, "开始计时", left + pad, top + dp(92), 10.5f, colSub, false,
+                text(c, tr("开始计时"), left + pad, top + dp(92), 10.5f, colSub, false,
                         Paint.Align.LEFT, a, w - 2 * pad);
                 float tw2 = (w - 2 * pad - dp(10) * 2) / 3f;
                 int[] mins = {1, 3, 5};
                 for (int i = 0; i < 3; i++) {
                     final int m = mins[i];
                     btns.add(mkBtn(left + pad + i * (tw2 + dp(10)), top + dp(104), tw2, dp(32),
-                            m + " 分钟", 0,
+                            Loc.fmt(getContext(), "%d 分钟", m), 0,
                             new Runnable() { public void run() { IslandActions.startTimer(m * 60); } }, false));
                 }
                 drawBtnRow(c, a);
@@ -1252,7 +1317,7 @@ public class IslandView extends View implements IslandController.Host {
 
         // 顶部：收起箭头 + 应用名 + 律动条
         drawChevron(c, left + pad + dp(5), top + dp(27), dp(7f), colText, a * 0.7f);
-        text(c, ctl.appLabel == null ? "正在播放" : ctl.appLabel, left + pad + dp(20), top + dp(27),
+        text(c, ctl.appLabel == null ? tr("正在播放") : ctl.appLabel, left + pad + dp(20), top + dp(27),
                 9.5f, colText, false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(56));
         if (ctl.playing) drawBars(c, left + w - pad - dp(6), top + dp(27), a);
 
@@ -1273,7 +1338,7 @@ public class IslandView extends View implements IslandController.Host {
 
         // 左下：歌名在上，作者在下（歌词不再占用这块）
         float ty = top + dp(158);
-        text(c, ctl.trackTitle == null ? "未知曲目" : ctl.trackTitle, left + pad, ty, 16f,
+        text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, left + pad, ty, 16f,
                 colText, true, Paint.Align.LEFT, a, w - 2 * pad);
         text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, left + pad, ty + dp(21), 11f,
                 colSub, false, Paint.Align.LEFT, a, w - 2 * pad);
@@ -1502,7 +1567,7 @@ public class IslandView extends View implements IslandController.Host {
             p.setAlpha(255);
         } else {
             int col = isLightTheme() ? 0x73000000 : 0x73FFFFFF;
-            text(c, "暂无歌词", x, cy, 11f, col, false, Paint.Align.LEFT, a * 0.95f, width);
+            text(c, tr("暂无歌词"), x, cy, 11f, col, false, Paint.Align.LEFT, a * 0.95f, width);
         }
     }
 
@@ -1603,6 +1668,8 @@ public class IslandView extends View implements IslandController.Host {
             Btn b = btns.get(i);
             boolean pressed = i == pressedIdx;
             float rad = b.b.height() / 2f;
+            // 快捷面板第一排按钮使用强调色着色（全局主色或分应用强调色都会生效）
+            boolean quickTint = expanded && ctl.state == IslandController.ST_QUICK && b.style == 0;
 
             int fill;
             switch (b.style) {
@@ -1610,7 +1677,11 @@ public class IslandView extends View implements IslandController.Host {
                 case 2: fill = 0x33FF453A; break;
                 case 3: fill = onMusic(); break;
                 case 4: fill = pressed ? 0x22FFFFFF : 0; break;
-                default: fill = pressed ? colBtnPressed : colBtn; break;
+                default:
+                    fill = quickTint
+                            ? ((accentUi & 0x00FFFFFF) | ((pressed ? 0x66 : 0x3D) << 24))
+                            : (pressed ? colBtnPressed : colBtn);
+                    break;
             }
             if (fill != 0) {
                 setFill(fill, a);
@@ -1638,7 +1709,8 @@ public class IslandView extends View implements IslandController.Host {
 
             if (b.icon != 0) {
                 float iconCx = b.b.left + dp(19);
-                drawIcon(c, b.icon, iconCx, b.b.centerY(), dp(12.5f), textColor, a);
+                drawIcon(c, b.icon, iconCx, b.b.centerY(), dp(12.5f),
+                        quickTint ? accentUi : textColor, a);
                 text(c, b.label, (iconCx + b.b.right) / 2f, b.b.centerY(), 12.5f, textColor,
                         true, Paint.Align.CENTER, a, b.b.width() - dp(34));
             } else {
@@ -1734,7 +1806,48 @@ public class IslandView extends View implements IslandController.Host {
             case ICON_BELL: drawBell(c, x, y, size * 0.5f, color, a); break;
             case ICON_CHECK: drawCheck(c, x, y, size * 0.5f, color, a); break;
             case ICON_LOCK: drawLock(c, x, y, size * 0.5f, color, a); break;
+            case ICON_SHOT: drawShot(c, x, y, size * 0.5f, color, a); break;
+            case ICON_SUN_PLUS: drawBrightness(c, x, y, size * 0.5f, color, a, true); break;
+            case ICON_SUN_MINUS: drawBrightness(c, x, y, size * 0.5f, color, a, false); break;
         }
+    }
+
+    /** 截屏图标：四角取景框 + 中心圆 */
+    private void drawShot(Canvas c, float x, float y, float s, int color, float a) {
+        p.setColor(color); p.setAlpha((int) (255 * a));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.2f, s * 0.16f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        float r = s * 0.95f, k = s * 0.38f;
+        float l = x - r, rt = x + r, t = y - r, bt = y + r;
+        Path pp = new Path();
+        pp.moveTo(l, t + k); pp.lineTo(l, t); pp.lineTo(l + k, t);
+        pp.moveTo(rt - k, t); pp.lineTo(rt, t); pp.lineTo(rt, t + k);
+        pp.moveTo(rt, bt - k); pp.lineTo(rt, bt); pp.lineTo(rt - k, bt);
+        pp.moveTo(l + k, bt); pp.lineTo(l, bt); pp.lineTo(l, bt - k);
+        c.drawPath(pp, p);
+        c.drawCircle(x, y, s * 0.22f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** 亮度图标：太阳轮廓 + 光芒，中间为加号或减号 */
+    private void drawBrightness(Canvas c, float x, float y, float s, int color, float a, boolean plus) {
+        p.setColor(color); p.setAlpha((int) (255 * a));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.2f, s * 0.16f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        c.drawCircle(x, y, s * 0.40f, p);
+        for (int i = 0; i < 8; i++) {
+            double ang = i * Math.PI / 4.0;
+            float cs = (float) Math.cos(ang), sn = (float) Math.sin(ang);
+            c.drawLine(x + cs * s * 0.68f, y + sn * s * 0.68f,
+                    x + cs * s * 0.98f, y + sn * s * 0.98f, p);
+        }
+        c.drawLine(x - s * 0.20f, y, x + s * 0.20f, y, p);
+        if (plus) c.drawLine(x, y - s * 0.20f, x, y + s * 0.20f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeCap(Paint.Cap.BUTT);
     }
 
     private void drawLock(Canvas c, float x, float y, float s, int color, float a) {
@@ -1897,6 +2010,7 @@ public class IslandView extends View implements IslandController.Host {
                 downY = y;
                 longPressFired = false;
                 shadeFired = false;
+                dragMove = false;
                 pressedIdx = -1;
                 if (expanded && ctl.state == IslandController.ST_MUSIC
                         && ctl.songDuration > 0 && seekHit.contains(x, y) && seekHit.width() > 0) {
@@ -1921,18 +2035,43 @@ public class IslandView extends View implements IslandController.Host {
                     invalidate();
                     return true;
                 }
-                if (Math.abs(x - downX) > dp(14) || Math.abs(y - downY) > dp(14)) ui.removeCallbacks(longPressRun);
-                // 常驻空闲时手势层正好盖住挖孔这一块：下拉要还给系统，否则通知栏拉不下来
-                if (!expanded && ctl.state == IslandController.ST_NONE && !shadeFired
-                        && y - downY > dp(10) && Math.abs(x - downX) < dp(40)) {
-                    shadeFired = true;
-                    whost.openNotificationShade();
+                float mdx = x - downX, mdy = y - downY;
+                // 空闲胶囊：按住拖动直接调整水平/垂直位置，松手即写入设置并持久化
+                if (!expanded && ctl.state == IslandController.ST_NONE && !longPressFired) {
+                    if (!dragMove && (Math.abs(mdx) > dp(5) || Math.abs(mdy) > dp(5))) {
+                        dragMove = true;
+                        ui.removeCallbacks(longPressRun);
+                        ui.removeCallbacks(singleTapRun);
+                        lastTapTime = 0;
+                        dragBaseOffX = st.offsetX();
+                        dragBaseOffY = st.offsetY();
+                        if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                    }
+                    if (dragMove) {
+                        float dens = getResources().getDisplayMetrics().density;
+                        float nx = Math.max(-400f, Math.min(400f, dragBaseOffX + mdx / dens));
+                        float ny = Math.max(-250f, Math.min(400f, dragBaseOffY + mdy / dens));
+                        st.put("offset_x", nx);
+                        st.put("offset_y", ny);
+                        retargetAll();
+                        invalidate();
+                        return true;
+                    }
+                    return true;
                 }
+                if (Math.abs(mdx) > dp(14) || Math.abs(mdy) > dp(14)) ui.removeCallbacks(longPressRun);
                 return true;
             }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL: {
                 ui.removeCallbacks(longPressRun);
+                if (dragMove) {
+                    dragMove = false;
+                    lastTapTime = 0;
+                    ui.removeCallbacks(singleTapRun);
+                    invalidate();
+                    return true;
+                }
                 if (seekDrag) {
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         IslandActions.mediaSeek((long) (seekFrac * ctl.songDuration));
@@ -2121,10 +2260,11 @@ public class IslandView extends View implements IslandController.Host {
     void debugSettle() {
         wS.jumpTo(wS.target); hS.jumpTo(hS.target); rS.jumpTo(rS.target);
         aS.jumpTo(aS.target); cS.jumpTo(cS.target); eS.jumpTo(eS.target);
+        xS.jumpTo(xS.target);
         curW = (float) wS.position;
         curH = (float) hS.position;
         curR = (float) rS.position;
-        pillCx = centerX();
+        pillCx = (float) xS.position;
         pillTop = computePillTop();
         invalidate();
     }

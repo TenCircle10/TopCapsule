@@ -148,14 +148,26 @@ public class Lyrics {
 
     /** 演示模式：内置一段原创短句，方便在没有任何播放器时看到完整效果 */
     public static void useDemo(long durationMs) {
-        String[] ls = {
-                "风从指缝穿过",
-                "把云吹成一条河",
-                "我把今天写成歌",
-                "唱给慢慢亮起的窗",
-                "如果你也恰好抬头",
-                "就一起看这片刻星光"
-        };
+        String[] ls;
+        if (Loc.isEn(app)) {
+            ls = new String[]{
+                    "Wind slips through my fingers",
+                    "Turning clouds into a river",
+                    "I write today into a song",
+                    "Sing it to the slowly brightening window",
+                    "If you happen to look up too",
+                    "Let us watch this moment of starlight"
+            };
+        } else {
+            ls = new String[]{
+                    "风从指缝穿过",
+                    "把云吹成一条河",
+                    "我把今天写成歌",
+                    "唱给慢慢亮起的窗",
+                    "如果你也恰好抬头",
+                    "就一起看这片刻星光"
+            };
+        }
         long start = 6000, step = 9000;
         long[] tm = new long[ls.length];
         for (int i = 0; i < ls.length; i++) tm[i] = start + i * step;

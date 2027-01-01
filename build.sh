@@ -22,7 +22,9 @@ OUT="$ROOT/build"
 GEN="$OUT/gen"
 CLS="$OUT/classes"
 DEX="$OUT/dex"
-NAME="TopCapsule-1.0.0"
+VERSION_NAME="1.1.0"
+VERSION_CODE="2"
+NAME="TopCapsule-$VERSION_NAME"
 APK="$OUT/$NAME.apk"
 JKS="$OUT/keys/topcapsule.jks"
 STORE_PASS="${KEYSTORE_PASS:-topcapsule}"
@@ -56,7 +58,7 @@ if [ "$CLEAN" = "1" ]; then
     "$BT/aapt2" link -o "$OUT/base.apk" -I "$ANDROID_JAR" \
         --manifest "$ROOT/AndroidManifest.xml" "$OUT/res.zip" \
         --java "$GEN" --min-sdk-version 26 --target-sdk-version 32 \
-        --version-code 1 --version-name 1.0.0
+        --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
 
     echo "==> [3/6] javac 编译 Java 源码"
     mapfile -t SOURCES < <(find "$ROOT/src" "$GEN" -name '*.java' | sort)

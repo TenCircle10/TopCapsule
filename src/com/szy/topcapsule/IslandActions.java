@@ -152,13 +152,13 @@ public class IslandActions {
                 cover = BitmapFactory.decodeResource(app.getResources(), R.drawable.demo_cover);
             } catch (Throwable ignored) {}
         }
-        ctl.trackTitle = "星轨漫步（演示）";
-        ctl.trackArtist = "顶栏胶囊";
-        ctl.trackAlbum = "演示专辑";
+        ctl.trackTitle = Loc.t(app, "星轨漫步（演示）");
+        ctl.trackArtist = Loc.t(app, "顶栏胶囊");
+        ctl.trackAlbum = Loc.t(app, "演示专辑");
         ctl.albumArt = cover;
         ctl.artFromPlayer = cover != null;
         ctl.accentColor = cover != null ? MediaBridge.accent(cover) : 0xFF0A84FF;
-        ctl.appLabel = "音乐";
+        ctl.appLabel = Loc.t(app, "音乐");
         ctl.songDuration = 245000;
         ctl.songPosition = 38000;
         ctl.positionStamp = SystemClock.elapsedRealtime();
@@ -308,6 +308,33 @@ public class IslandActions {
         } catch (Throwable ignored) {}
     }
 
+    /** 快捷面板：截屏（Android 9+ 无障碍全局动作） */
+    public static void takeScreenshot() {
+        try { IslandAccessibilityService.takeScreenshot(); } catch (Throwable ignored) {}
+        vibrate(24);
+    }
+
+    /** 快捷面板：亮度 +/−。需要系统「修改系统设置」授权，否则跳转授权页 */
+    public static void brightnessStep(int dir) {
+        if (app == null) return;
+        try {
+            if (!Settings.System.canWrite(app)) {
+                Intent i = new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS);
+                i.setData(android.net.Uri.parse("package:" + app.getPackageName()));
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                app.startActivity(i);
+                return;
+            }
+            android.content.ContentResolver cr = app.getContentResolver();
+            int mode = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0);
+            if (mode != 0) Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, 0);
+            int cur = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS, 128);
+            int nv = Math.max(1, Math.min(255, cur + (dir >= 0 ? 26 : -26)));
+            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, nv);
+            vibrate(18);
+        } catch (Throwable ignored) {}
+    }
+
     /** 通过无障碍全局动作锁屏（Android 9+） */
     public static void lockScreen() {
         try { IslandAccessibilityService.lockScreen(); } catch (Throwable ignored) {}
@@ -343,12 +370,12 @@ public class IslandActions {
     }
 
     public static void demoNotif() {
-        ctl.notifTitle = "示例提醒";
-        ctl.notifText = "这是一条用来预览通知胶囊样式的演示消息，不会出现在通知栏。";
+        ctl.notifTitle = Loc.t(app, "示例提醒");
+        ctl.notifText = Loc.t(app, "这是一条用来预览通知胶囊样式的演示消息，不会出现在通知栏。");
         ctl.notifIcon = null;
         ctl.notifLargeIcon = selfIcon();
         ctl.notifAccent = 0xFF34C759;
-        ctl.notifApp = "示例应用";
+        ctl.notifApp = Loc.t(app, "示例应用");
         ctl.notifIntent = null;
         ctl.notifActions = null;
         showTransient(IslandController.ST_NOTIF, 5000);

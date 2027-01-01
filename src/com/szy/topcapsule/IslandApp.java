@@ -73,8 +73,8 @@ public class IslandApp extends Application {
     static void save(Context c, Throwable e) {
         try {
             StringWriter sw = new StringWriter();
-            sw.write("时间: " + new java.util.Date().toString() + "\n");
-            sw.write("机型: " + android.os.Build.MODEL + " / Android " + android.os.Build.VERSION.RELEASE + "\n\n");
+            sw.write(Loc.t(c, "时间: ") + new java.util.Date().toString() + "\n");
+            sw.write(Loc.t(c, "机型: ") + android.os.Build.MODEL + " / Android " + android.os.Build.VERSION.RELEASE + "\n\n");
             e.printStackTrace(new PrintWriter(sw));
             SharedPreferences sp = c.getSharedPreferences(PREF, Context.MODE_PRIVATE);
             sp.edit().putString("last", sw.toString()).apply();

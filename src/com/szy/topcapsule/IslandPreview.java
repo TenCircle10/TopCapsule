@@ -183,7 +183,7 @@ public class IslandPreview extends View {
         tx.setTypeface(Typeface.DEFAULT_BOLD);
         tx.setTextAlign(Paint.Align.LEFT);
         String t = IslandController.get().trackTitle;
-        if (t == null || t.isEmpty()) t = "夜航星";
+        if (t == null || t.isEmpty()) t = Loc.t(getContext(), "夜航星");
         CharSequence shown = TextUtils.ellipsize(t, new android.text.TextPaint(tx),
                 pr.right - ar.right - dp(40), TextUtils.TruncateAt.END);
         c.drawText(shown.toString(), ar.right + dp(9), pr.centerY() + dp(3.6f), tx);
@@ -200,10 +200,10 @@ public class IslandPreview extends View {
         c.restoreToCount(save);
 
         // 角标
-        String label = theme == SettingsStore.THEME_LIGHT ? "浅色"
-                : theme == SettingsStore.THEME_GLASS ? "毛玻璃"
-                : theme == SettingsStore.THEME_LIQUID ? "液态玻璃"
-                : theme == SettingsStore.THEME_ART ? "跟随封面" : "深色";
+        String label = theme == SettingsStore.THEME_LIGHT ? Loc.t(getContext(), "浅色")
+                : theme == SettingsStore.THEME_GLASS ? Loc.t(getContext(), "毛玻璃")
+                : theme == SettingsStore.THEME_LIQUID ? Loc.t(getContext(), "液态玻璃")
+                : theme == SettingsStore.THEME_ART ? Loc.t(getContext(), "跟随封面") : Loc.t(getContext(), "深色");
         p.setColor(0x66000000);
         r.set(dp(12), h - dp(24), dp(12) + dp(54), h - dp(10));
         c.drawRoundRect(r, dp(7), dp(7), p);

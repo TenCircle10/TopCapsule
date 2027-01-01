@@ -3,6 +3,7 @@ package com.szy.topcapsule;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
@@ -11,6 +12,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 全局设置存取。 */
@@ -211,6 +213,204 @@ public class SettingsStore {
     /** 安全模式：短时间内连续崩溃后暂停胶囊绘制，避免服务反复崩溃 */
     public boolean safeMode() { return sp.getBoolean("safe_mode", false); }
     public void setSafeMode(boolean on) { sp.edit().putBoolean("safe_mode", on).apply(); }
+
+    // ---------- 语言 ----------
+    public static final int LANG_SYSTEM = 0, LANG_ZH = 1, LANG_EN = 2;
+    public int language() { return sp.getInt("language", LANG_SYSTEM); }
+    public void setLanguage(int l) { sp.edit().putInt("language", l).apply(); Loc.invalidate(); }
+
+    // ---------- 时钟格式 ----------
+    public boolean clockSeconds() { return sp.getBoolean("clock_seconds", false); }
+    public boolean clock12h() { return sp.getBoolean("clock_12h", false); }
+    /** 日期格式：0 M/d 周X  1 月日 周X  2 yyyy-MM-dd  3 M/d（无星期） */
+    public int dateFormat() {
+        int v = sp.getInt("date_format", 0);
+        return v < 0 || v > 3 ? 0 : v;
+    }
+    public void setDateFormat(int f) { sp.edit().putInt("date_format", f).apply(); }
+
+    // ---------- 液态玻璃 ----------
+    /** 流光强度 0~1.5（0 关闭全部流光效果） */
+    public float lgIntensity() { return clamp(sp.getFloat("lg_intensity", 1f), 0f, 1.5f); }
+    /** 流光速度 0.2~3.0 倍 */
+    public float lgSpeed() { return clamp(sp.getFloat("lg_speed", 1f), 0.2f, 3f); }
+
+    // ---------- 快捷面板按钮 ----------
+    public static final String QB_TORCH = "torch", QB_DND = "dnd", QB_LOCK = "lock",
+            QB_SHOT = "shot", QB_BRIGHT_UP = "bright_up", QB_BRIGHT_DOWN = "bright_down";
+    public static final String[] QUICK_KEYS = {
+            QB_TORCH, QB_DND, QB_LOCK, QB_SHOT, QB_BRIGHT_UP, QB_BRIGHT_DOWN
+    };
+    public static boolean isQuickKey(String k) {
+        for (String q : QUICK_KEYS) if (q.equals(k)) return true;
+        return false;
+    }
+    /** 面板上最多 3 个按钮；非法或空列表回退到 手电筒 / 勿扰 / 锁屏 */
+    public List<String> quickButtons() {
+        List<String> out = new ArrayList<>();
+        String raw = sp.getString("quick_buttons", "torch,dnd,lock");
+        if (raw != null) {
+            for (String p : raw.split(",")) {
+                String k = p.trim();
+                if (isQuickKey(k) && !out.contains(k)) out.add(k);
+                if (out.size() >= 3) break;
+            }
+        }
+        if (out.isEmpty()) { out.add(QB_TORCH); out.add(QB_DND); out.add(QB_LOCK); }
+        return out;
+    }
+    public void setQuickButtons(List<String> keys) {
+        List<String> out = new ArrayList<>();
+        if (keys != null) {
+            for (String k : keys) {
+                if (isQuickKey(k) && !out.contains(k) && out.size() < 3) out.add(k);
+            }
+        }
+        if (out.isEmpty()) { out.add(QB_TORCH); out.add(QB_DND); out.add(QB_LOCK); }
+        StringBuilder sb = new StringBuilder();
+        for (String k : out) { if (sb.length() > 0) sb.append(','); sb.append(k); }
+        sp.edit().putString("quick_buttons", sb.toString()).apply();
+    }
+
+    // ---------- 分应用外观 ----------
+    private String appLookRaw;
+    private JSONObject appLookCache;
+
+    /** 解析结果按原始字符串缓存：悬浮层每帧读取主题时无需反复解析 JSON */
+    private JSONObject appLookObj() {
+        String raw = sp.getString("app_look", "{}");
+        if (appLookCache != null && raw.equals(appLookRaw)) return appLookCache;
+        try { appLookCache = new JSONObject(raw); } catch (Throwable t) { appLookCache = new JSONObject(); }
+        appLookRaw = raw;
+        return appLookCache;
+    }
+    private void saveAppLook(JSONObject o) {
+        appLookRaw = o.toString();
+        appLookCache = o;
+        sp.edit().putString("app_look", appLookRaw).apply();
+    }
+
+    /** 某应用的主题覆盖；未设置返回全局主题 */
+    public int themeForApp(String pkg) {
+        int global = theme();
+        if (pkg == null || pkg.isEmpty()) return global;
+        JSONObject o = appLookObj().optJSONObject(pkg);
+        if (o == null) return global;
+        int t = o.optInt("theme", -1);
+        return (t >= 0 && t <= THEME_LIQUID) ? t : global;
+    }
+    /** 某应用的强调色覆盖；未设置返回全局强调色 */
+    public int accentForApp(String pkg) {
+        int global = accentColor();
+        if (pkg == null || pkg.isEmpty()) return global;
+        JSONObject o = appLookObj().optJSONObject(pkg);
+        if (o == null) return global;
+        int a = o.optInt("accent", 0);
+        return a != 0 ? a : global;
+    }
+    public int appThemeOverride(String pkg) {
+        if (pkg == null) return -1;
+        JSONObject o = appLookObj().optJSONObject(pkg);
+        return o == null ? -1 : o.optInt("theme", -1);
+    }
+    public int appAccentOverride(String pkg) {
+        if (pkg == null) return 0;
+        JSONObject o = appLookObj().optJSONObject(pkg);
+        return o == null ? 0 : o.optInt("accent", 0);
+    }
+    public void setAppTheme(String pkg, int t) {
+        if (pkg == null || pkg.isEmpty()) return;
+        try {
+            JSONObject root = appLookObj();
+            JSONObject o = root.optJSONObject(pkg);
+            if (o == null) o = new JSONObject();
+            if (t < 0 || t > THEME_LIQUID) o.remove("theme"); else o.put("theme", t);
+            if (o.length() == 0) root.remove(pkg); else root.put(pkg, o);
+            saveAppLook(root);
+        } catch (Throwable ignored) {}
+    }
+    public void setAppAccent(String pkg, int color) {
+        if (pkg == null || pkg.isEmpty()) return;
+        try {
+            JSONObject root = appLookObj();
+            JSONObject o = root.optJSONObject(pkg);
+            if (o == null) o = new JSONObject();
+            if (color == 0) o.remove("accent"); else o.put("accent", color);
+            if (o.length() == 0) root.remove(pkg); else root.put(pkg, o);
+            saveAppLook(root);
+        } catch (Throwable ignored) {}
+    }
+    public void removeAppLook(String pkg) {
+        if (pkg == null) return;
+        try {
+            JSONObject root = appLookObj();
+            if (root.has(pkg)) { root.remove(pkg); saveAppLook(root); }
+        } catch (Throwable ignored) {}
+    }
+    public int appLookCount() { return appLookObj().length(); }
+
+    // ---------- 设置备份 / 恢复 ----------
+    /** 将全部设置序列化为带元信息的 JSON 文本；失败返回 null */
+    public String backupJson() {
+        try {
+            JSONObject root = new JSONObject();
+            root.put("app", "TopCapsule");
+            root.put("schema", 1);
+            root.put("created", System.currentTimeMillis());
+            JSONObject data = new JSONObject();
+            for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+                String k = e.getKey();
+                if ("safe_mode".equals(k)) continue;   // 不备份熔断状态
+                Object v = e.getValue();
+                if (v instanceof Boolean || v instanceof Integer || v instanceof Long
+                        || v instanceof Float || v instanceof String) {
+                    data.put(k, v);
+                } else if (v instanceof Set) {
+                    JSONArray arr = new JSONArray();
+                    for (Object o : (Set<?>) v) arr.put(String.valueOf(o));
+                    data.put(k, arr);
+                }
+            }
+            root.put("prefs", data);
+            return root.toString(2);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 从 backupJson() 生成的文本恢复全部设置（覆盖当前值）；格式不合法返回 false */
+    public boolean restoreJson(String json) {
+        if (json == null || json.trim().isEmpty()) return false;
+        try {
+            JSONObject root = new JSONObject(json);
+            if (!"TopCapsule".equals(root.optString("app"))) return false;
+            JSONObject data = root.optJSONObject("prefs");
+            if (data == null) return false;
+            SharedPreferences.Editor ed = sp.edit().clear();
+            Iterator<String> it = data.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                Object v = data.opt(k);
+                if (v == null || v == JSONObject.NULL) continue;
+                if (v instanceof Boolean) ed.putBoolean(k, (Boolean) v);
+                else if (v instanceof Integer) ed.putInt(k, (Integer) v);
+                else if (v instanceof Long) ed.putLong(k, (Long) v);
+                else if (v instanceof Number) ed.putFloat(k, ((Number) v).floatValue());
+                else if (v instanceof String) ed.putString(k, (String) v);
+                else if (v instanceof JSONArray) {
+                    JSONArray arr = (JSONArray) v;
+                    Set<String> set = new HashSet<>();
+                    for (int i = 0; i < arr.length(); i++) set.add(arr.optString(i));
+                    ed.putStringSet(k, set);
+                }
+            }
+            ed.apply();
+            Loc.invalidate();
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
 
     private static float clamp(float v, float lo, float hi) {
         return v < lo ? lo : (v > hi ? hi : v);

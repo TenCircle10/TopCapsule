@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.app.TimePickerDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
@@ -27,6 +28,10 @@ import android.widget.TextView;
 import android.widget.TimePicker;
 import android.widget.Toast;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -53,6 +58,8 @@ public class MainActivity extends Activity {
             0xFF0A84FF, 0xFF30D158, 0xFFFF9F0A, 0xFFFF375F, 0xFFBF5AF2, 0xFF64D2FF
     };
     private static final String[] ACCENT_NAMES = {"蓝", "绿", "橙", "粉", "紫", "青"};
+    private static final String[] THEME_NAMES = {"深色", "浅色", "毛玻璃", "跟随封面", "液态玻璃"};
+    private static final int REQ_EXPORT = 2001, REQ_IMPORT = 2002;
 
     private final DeviceProfile profile = new DeviceProfile(this);
     private TextView statusLine;
@@ -63,7 +70,9 @@ public class MainActivity extends Activity {
     private IslandPreview preview;
     private TextView[] chips;
     private TextView[] accentChips;
+    private TextView writeChip;
     private SettingsStore st;
+    private String pendingExportJson;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,7 +83,7 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             IslandApp.save(this, t);
             TextView tv = new TextView(this);
-            tv.setText("初始化失败：\n" + android.util.Log.getStackTraceString(t));
+            tv.setText(Loc.t(this, "初始化失败：") + "\n" + android.util.Log.getStackTraceString(t));
             tv.setTextSize(12);
             tv.setPadding(dp(20), dp(40), dp(20), dp(20));
             setContentView(tv);
@@ -94,7 +103,7 @@ public class MainActivity extends Activity {
 
     private TextView text(String s, float sp, int color, boolean bold) {
         TextView tv = new TextView(this);
-        tv.setText(s);
+        tv.setText(Loc.t(this, s));
         tv.setTextSize(sp);
         tv.setTextColor(color);
         if (bold) tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
@@ -179,7 +188,8 @@ public class MainActivity extends Activity {
 
     private boolean isPercentKey(String key) {
         return "width_scale".equals(key) || "bg_alpha".equals(key)
-                || "radius_scale".equals(key) || "font_scale".equals(key);
+                || "radius_scale".equals(key) || "font_scale".equals(key)
+                || "lg_intensity".equals(key) || "lg_speed".equals(key);
     }
 
     private float sliderValue(SettingsStore st, String key) {
@@ -187,6 +197,8 @@ public class MainActivity extends Activity {
         if ("bg_alpha".equals(key)) return st.bgAlpha() * 100f;
         if ("radius_scale".equals(key)) return st.radiusScale() * 100f;
         if ("font_scale".equals(key)) return st.fontScale() * 100f;
+        if ("lg_intensity".equals(key)) return st.lgIntensity() * 100f;
+        if ("lg_speed".equals(key)) return st.lgSpeed() * 100f;
         if ("offset_y".equals(key)) return st.offsetY();
         return st.offsetX();
     }
@@ -389,6 +401,16 @@ public class MainActivity extends Activity {
                 stateChip(dnd), new View.OnClickListener() { @Override public void onClick(View v) {
                     openIntent(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
                 } });
+        boolean canWrite = false;
+        try { canWrite = Settings.System.canWrite(this); } catch (Throwable ignored) {}
+        writeChip = stateChip(canWrite);
+        addRow(perm, "修改系统设置", "快捷面板亮度调节需要它（不会改动其他系统设置）",
+                writeChip, new View.OnClickListener() { @Override public void onClick(View v) {
+                    try {
+                        openIntent(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                    } catch (Throwable t) { openIntent(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS)); }
+                } });
 
         // ---------- 外观 ----------
         header(root, "外观");
@@ -401,7 +423,7 @@ public class MainActivity extends Activity {
         look.addView(preview);
 
         chips = new TextView[5];
-        String[] names = {"深色", "浅色", "毛玻璃", "跟随封面", "液态玻璃"};
+        String[] names = THEME_NAMES;
         LinearLayout chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         chipRow.setPadding(dp(12), dp(2), dp(12), dp(8));
@@ -420,7 +442,7 @@ public class MainActivity extends Activity {
                     styleChips();
                     if (preview != null) preview.refresh();
                     IslandController.get().notifyChanged();
-                    toast("外观：" + names[idx]);
+                    toast(Loc.fmt(MainActivity.this, "外观：%s", Loc.t(MainActivity.this, names[idx])));
                 }
             });
             chips[i] = chip;
@@ -466,14 +488,42 @@ public class MainActivity extends Activity {
                 iosSwitch("clock", true), null);
         addRow(look, "时钟显示日期", "时间后追加月/日与星期",
                 iosSwitch("clock_date", false), null);
+        addRow(look, "日期格式", "时间后追加月/日与星期",
+                valueText(dateFormatNames()[st.dateFormat()]), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickDateFormat(); }
+                });
+        addRow(look, "时钟显示秒", "时间中显示秒数（每秒刷新）",
+                iosSwitch("clock_seconds", false), null);
+        addRow(look, "12 小时制", "关闭时使用 24 小时制",
+                iosSwitch("clock_12h", false), null);
 
-        // 位置与尺寸：范围放宽且支持负值
-        addSliderRow(look, "垂直位置", "offset_y", -150, 200, " dp");
-        addSliderRow(look, "水平位置", "offset_x", -240, 240, " dp");
+        // 位置与尺寸：范围放宽且支持负值（也可直接在屏幕上拖动空闲胶囊）
+        addSliderRow(look, "垂直位置", "offset_y", -250, 400, " dp");
+        addSliderRow(look, "水平位置", "offset_x", -400, 400, " dp");
         addSliderRow(look, "胶囊宽度", "width_scale", 40, 300, "%");
         addSliderRow(look, "背景不透明度", "bg_alpha", 35, 100, "%");
         addSliderRow(look, "圆角大小", "radius_scale", 40, 160, "%");
         addSliderRow(look, "文字大小", "font_scale", 85, 125, "%");
+        addSliderRow(look, "液态玻璃流光强度", "lg_intensity", 0, 150, "%");
+        addSliderRow(look, "液态玻璃流光速度", "lg_speed", 20, 300, "%");
+        note(look, "空闲时可直接拖动胶囊调整位置，上方数值会同步变化；「液态玻璃」的两项仅对该主题生效。");
+
+        // ---------- 分应用外观 ----------
+        header(root, "分应用外观");
+        LinearLayout lookApp = card(root);
+        addRow(lookApp, "分应用外观",
+                st.appLookCount() > 0 ? Loc.fmt(this, "已为 %d 个应用设置独立外观", st.appLookCount())
+                        : Loc.t(this, "未设置任何应用"),
+                chevron(), new View.OnClickListener() { @Override public void onClick(View v) { pickAppForLook(); } });
+        note(lookApp, "为单个应用覆盖主题与强调色；未设置时跟随全局");
+
+        // ---------- 语言 ----------
+        header(root, "语言");
+        LinearLayout langCard = card(root);
+        addRow(langCard, "应用语言", "应用内界面语言；英文仅影响应用内文字，系统界面语言由系统设置决定",
+                valueText(languageName(st.language())), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickLanguage(); }
+                });
 
         // ---------- 手势与唤出 ----------
         header(root, "手势与唤出");
@@ -481,7 +531,7 @@ public class MainActivity extends Activity {
         final String[] clickOpts = {"默认（展开当前卡片/快捷面板）", "总是打开快捷面板", "锁屏", "无动作"};
         final String[] doubleOpts = {"锁屏", "快捷面板", "无动作"};
         final String[] longOpts = {"默认（展开当前卡片/快捷面板）", "快捷面板", "锁屏", "无动作"};
-        addRow(gesture, "单击胶囊", "当前：" + clickOpts[Math.min(Math.max(st.gestureClick(), 0), 3)],
+        addRow(gesture, "单击胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, clickOpts[Math.min(Math.max(st.gestureClick(), 0), 3)])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         int n = (st.gestureClick() + 1) % clickOpts.length;
@@ -489,7 +539,7 @@ public class MainActivity extends Activity {
                         recreate();
                     }
                 });
-        addRow(gesture, "双击胶囊", "当前：" + doubleOpts[Math.min(Math.max(st.gestureDouble(), 0), 2)],
+        addRow(gesture, "双击胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, doubleOpts[Math.min(Math.max(st.gestureDouble(), 0), 2)])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         int n = (st.gestureDouble() + 1) % doubleOpts.length;
@@ -497,7 +547,7 @@ public class MainActivity extends Activity {
                         recreate();
                     }
                 });
-        addRow(gesture, "长按胶囊", "当前：" + longOpts[Math.min(Math.max(st.gestureLong(), 0), 3)],
+        addRow(gesture, "长按胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, longOpts[Math.min(Math.max(st.gestureLong(), 0), 3)])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         int n = (st.gestureLong() + 1) % longOpts.length;
@@ -505,15 +555,18 @@ public class MainActivity extends Activity {
                         recreate();
                     }
                 });
-        note(gesture, "锁屏需要 Android 9 及以上，并依赖无障碍服务。常驻胶囊上向下滑动仍会展开系统通知栏。");
+        addRow(gesture, "快捷面板按钮", Loc.fmt(this, "当前：%s", quickButtonsLabel()),
+                chevron(), new View.OnClickListener() { @Override public void onClick(View v) { pickQuickButtons(); } });
+        note(gesture, "锁屏需要 Android 9 及以上，并依赖无障碍服务。空闲时直接拖动胶囊可调整位置；从状态栏其他位置下滑展开通知栏。");
 
         // ---------- 应用显示范围 ----------
         header(root, "显示范围 · 应用过滤");
         LinearLayout appCard = card(root);
         final String[] filterNames = {"关闭（所有应用都显示）", "仅白名单应用显示", "黑名单应用不显示"};
         final int fmode = st.appFilterMode();
-        addRow(appCard, "过滤模式", "当前：" + filterNames[Math.min(Math.max(fmode, 0), 2)]
-                        + (fmode == 1 ? " / 仅显示勾选应用" : fmode == 2 ? " / 隐藏勾选应用" : ""),
+        String fname = Loc.t(this, filterNames[Math.min(Math.max(fmode, 0), 2)]);
+        String fsuffix = fmode == 1 ? Loc.t(this, " / 仅显示勾选应用") : fmode == 2 ? Loc.t(this, " / 隐藏勾选应用") : "";
+        addRow(appCard, "过滤模式", Loc.fmt(this, "当前：%s", fname + fsuffix),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {
                         st.setAppFilterMode((st.appFilterMode() + 1) % 3);
@@ -548,7 +601,7 @@ public class MainActivity extends Activity {
                 });
                 addRow(appCard, app[1], pkg, sw, null);
             }
-            note(appCard, "共 " + apps.size() + " 个可启动应用。修改后立即生效，无需重启无障碍服务。");
+            note(appCard, Loc.fmt(this, "共 %d 个可启动应用。修改后立即生效，无需重启无障碍服务。", apps.size()));
         } else {
             note(appCard, "选择「仅白名单应用显示」或「黑名单应用不显示」后，这里会列出可启动的应用供勾选。");
         }
@@ -655,6 +708,13 @@ public class MainActivity extends Activity {
                     IslandActions.setTorch(!IslandController.get().torchOn);
                 } });
 
+        header(root, "备份与恢复");
+        LinearLayout backupCard = card(root);
+        addRow(backupCard, "备份设置", "把当前全部设置导出为 JSON 文件（通过系统文件选择器保存）",
+                chevron(), new View.OnClickListener() { @Override public void onClick(View v) { exportSettings(); } });
+        addRow(backupCard, "恢复设置", "从 JSON 备份文件恢复（会覆盖当前全部设置）",
+                chevron(), new View.OnClickListener() { @Override public void onClick(View v) { importSettings(); } });
+
         header(root, "诊断与反馈");
         LinearLayout diagCard = card(root);
         addRow(diagCard, "导出诊断日志", "设备信息 + 运行日志 + 上次异常；可复制或分享给我排查问题", chevron(),
@@ -695,11 +755,11 @@ public class MainActivity extends Activity {
             });
         }
 
-        TextView foot = text("基于 MIT 协议的开源项目改造 · 独立签名与自有素材\n"
+        String footText = Loc.t(this, "基于 MIT 协议的开源项目改造 · 独立签名与自有素材") + "\n"
                 + "Android " + profile.sdkLevel + " · " + profile.screenWdp + "×" + profile.screenHdp
                 + "dp · " + profile.densityDpi + "dpi\n"
-                + "歌词来自 LRCLIB / 网易云公开接口，仅发送歌名与歌手，不做任何数据上报",
-                11f, 0xFFA0A0A4, false);
+                + Loc.t(this, "歌词来自 LRCLIB / 网易云公开接口，仅发送歌名与歌手，不做任何数据上报");
+        TextView foot = text(footText, 11f, 0xFFA0A0A4, false);
         foot.setPadding(dp(20), dp(22), dp(20), 0);
         foot.setLineSpacing(dp(3), 1f);
         root.addView(foot);
@@ -713,63 +773,368 @@ public class MainActivity extends Activity {
         Diag.log("ui", "diagnostic report generated");
         final String report = Diag.report(this);
         new AlertDialog.Builder(this)
-                .setTitle("诊断日志")
+                .setTitle(Loc.t(this, "诊断日志"))
                 .setMessage(report)
-                .setPositiveButton("分享", new android.content.DialogInterface.OnClickListener() {
+                .setPositiveButton(Loc.t(this, "分享"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         try {
                             Intent i = new Intent(Intent.ACTION_SEND);
                             i.setType("text/plain");
-                            i.putExtra(Intent.EXTRA_SUBJECT, "顶栏胶囊诊断日志");
+                            i.putExtra(Intent.EXTRA_SUBJECT, Loc.t(MainActivity.this, "顶栏胶囊诊断日志"));
                             i.putExtra(Intent.EXTRA_TEXT, report);
-                            startActivity(Intent.createChooser(i, "分享诊断日志"));
+                            startActivity(Intent.createChooser(i, Loc.t(MainActivity.this, "分享诊断日志")));
                         } catch (Throwable t) {
                             toast("无法调起分享，请改用复制");
                         }
                     }
                 })
-                .setNeutralButton("复制", new android.content.DialogInterface.OnClickListener() {
+                .setNeutralButton(Loc.t(this, "复制"), new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
                         toast(Diag.copy(MainActivity.this, report) ? "已复制到剪贴板" : "复制失败");
                     }
                 })
-                .setNegativeButton("关闭", null)
+                .setNegativeButton(Loc.t(this, "关闭"), null)
                 .show();
     }
 
     /** 开源许可说明：按 MIT 协议要求随应用附带版权与许可声明 */
-    private static final String LICENSE_TEXT =
-            "MIT License\n\n"
-            + "Copyright (c) 2025 SmartIsland contributors\n"
-            + "Copyright (c) 2027 szy (modifications)\n\n"
-            + "Permission is hereby granted, free of charge, to any person obtaining a copy "
-            + "of this software and associated documentation files (the \"Software\"), to deal "
-            + "in the Software without restriction, including without limitation the rights "
-            + "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell "
-            + "copies of the Software, and to permit persons to whom the Software is "
-            + "furnished to do so, subject to the following conditions://n//n"
-            + "The above copyright notice and this permission notice shall be included in all "
-            + "copies or substantial portions of the Software.\n\n"
-            + "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR "
-            + "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, "
-            + "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE "
-            + "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER "
-            + "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, "
-            + "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE "
-            + "SOFTWARE.\n\n"
-            + "————\n"
-            + "顶栏胶囊（TopCapsule）是基于开源项目 SmartIsland（MIT）的改造版：\n"
-            + "已移除 Shizuku 提权、无障碍自动回写守护与机型硬编码，精简权限，\n"
-            + "更换包名、应用名、图标、插画与演示文案，不含任何第三方商业字体，\n"
-            + "并以独立密钥签名发布。\n"
-            + "歌词通过 LRCLIB / 网易云公开接口按歌名与歌手实时检索，本应用不存储、不分发歌词文本。";
+    private String licenseText() {
+        String mit =
+                "MIT License\n\n"
+                + "Copyright (c) 2025 SmartIsland contributors\n"
+                + "Copyright (c) 2027 szy (modifications)\n\n"
+                + "Permission is hereby granted, free of charge, to any person obtaining a copy "
+                + "of this software and associated documentation files (the \"Software\"), to deal "
+                + "in the Software without restriction, including without limitation the rights "
+                + "to use, copy, modify, merge, publish, distribute, sublicense, and/or sell "
+                + "copies of the Software, and to permit persons to whom the Software is "
+                + "furnished to do so, subject to the following conditions:/n/n"
+                + "The above copyright notice and this permission notice shall be included in all "
+                + "copies or substantial portions of the Software.\n\n"
+                + "THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR "
+                + "IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, "
+                + "FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE "
+                + "AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER "
+                + "LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, "
+                + "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE "
+                + "SOFTWARE.\n\n";
+        String after;
+        if (Loc.isEn(this)) {
+            after = "————\n"
+                    + "TopCapsule is a modified version of the MIT-licensed SmartIsland project:/n"
+                    + "Shizuku self-elevation, the accessibility auto-restore guard and device hard-coding were removed, permissions were trimmed,\n"
+                    + "the package name, app name, icon, illustrations and demo copy were replaced, no third-party commercial fonts are included,\n"
+                    + "and it is signed with an independent key.\n"
+                    + "Lyrics are looked up on demand by title and artist via public LRCLIB / NetEase endpoints; this app does not store or distribute lyric text.";
+        } else {
+            after = "————\n"
+                    + "顶栏胶囊（TopCapsule）是基于开源项目 SmartIsland（MIT）的改造版：\n"
+                    + "已移除 Shizuku 提权、无障碍自动回写守护与机型硬编码，精简权限，\n"
+                    + "更换包名、应用名、图标、插画与演示文案，不含任何第三方商业字体，\n"
+                    + "并以独立密钥签名发布。\n"
+                    + "歌词通过 LRCLIB / 网易云公开接口按歌名与歌手实时检索，本应用不存储、不分发歌词文本。";
+        }
+        return mit + after;
+    }
 
     private void showLicense() {
         new AlertDialog.Builder(this)
-                .setTitle("开源许可")
-                .setMessage(LICENSE_TEXT)
-                .setPositiveButton("知道了", null)
+                .setTitle(Loc.t(this, "开源许可"))
+                .setMessage(licenseText())
+                .setPositiveButton(Loc.t(this, "知道了"), null)
                 .show();
+    }
+
+    // ================= 日期格式 / 语言 =================
+
+    private String[] dateFormatNames() {
+        if (Loc.isEn(this)) {
+            return new String[]{"M/d Weekday (1/15 Fri)", "Month d, Weekday (Jan 15, Fri)",
+                    "yyyy-MM-dd (2027-01-15)", "M/d (1/15)"};
+        }
+        return new String[]{"月/日 周X（1/15 周五）", "月日 周X（1月15日 周五）",
+                "年-月-日（2027-01-15）", "月/日（1/15，无星期）"};
+    }
+
+    private void pickDateFormat() {
+        final String[] names = dateFormatNames();
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "日期格式"))
+                .setSingleChoiceItems(names, st.dateFormat(), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setDateFormat(which);
+                        d.dismiss();
+                        IslandController.get().notifyChanged();
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private String languageName(int lang) {
+        if (lang == SettingsStore.LANG_ZH) return "简体中文";
+        if (lang == SettingsStore.LANG_EN) return "English";
+        return Loc.t(this, "跟随系统");
+    }
+
+    private void pickLanguage() {
+        final String[] names = {Loc.t(this, "跟随系统"), "简体中文", "English"};
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "应用语言"))
+                .setSingleChoiceItems(names, Math.min(2, Math.max(0, st.language())),
+                        new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setLanguage(which);
+                        d.dismiss();
+                        IslandController.get().notifyChanged();
+                        toast("已切换语言");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    // ================= 快捷面板按钮 =================
+
+    private String quickActionName(String key) {
+        if (SettingsStore.QB_DND.equals(key)) return Loc.t(this, "勿扰");
+        if (SettingsStore.QB_LOCK.equals(key)) return Loc.t(this, "锁屏");
+        if (SettingsStore.QB_SHOT.equals(key)) return Loc.t(this, "截屏");
+        if (SettingsStore.QB_BRIGHT_UP.equals(key)) return Loc.t(this, "亮度 +");
+        if (SettingsStore.QB_BRIGHT_DOWN.equals(key)) return Loc.t(this, "亮度 −");
+        return Loc.t(this, "手电筒");
+    }
+
+    private String quickButtonsLabel() {
+        StringBuilder sb = new StringBuilder();
+        for (String k : st.quickButtons()) {
+            if (sb.length() > 0) sb.append(" / ");
+            sb.append(quickActionName(k));
+        }
+        return sb.toString();
+    }
+
+    private void pickQuickButtons() {
+        final String[] keys = SettingsStore.QUICK_KEYS;
+        final boolean[] checked = new boolean[keys.length];
+        List<String> cur = st.quickButtons();
+        String[] labels = new String[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            labels[i] = quickActionName(keys[i]);
+            checked[i] = cur.contains(keys[i]);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "快捷面板按钮"))
+                .setMultiChoiceItems(labels, checked, new DialogInterface.OnMultiChoiceClickListener() {
+                    @Override public void onClick(DialogInterface d, int which, boolean isChecked) {
+                        checked[which] = isChecked;
+                    }
+                })
+                .setPositiveButton(Loc.t(this, "确定"), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        List<String> sel = new ArrayList<>();
+                        for (int i = 0; i < keys.length; i++) if (checked[i]) sel.add(keys[i]);
+                        if (sel.isEmpty()) { toast("至少保留 1 个按钮"); return; }
+                        if (sel.size() > 3) { toast("最多选择 3 个按钮"); return; }
+                        st.setQuickButtons(sel);
+                        IslandController.get().notifyChanged();
+                        toast("已更新快捷面板按钮");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    // ================= 分应用外观 =================
+
+    private String accentName(int color) {
+        for (int i = 0; i < ACCENTS.length; i++) {
+            if (ACCENTS[i] == color) return Loc.t(this, ACCENT_NAMES[i]);
+        }
+        return Loc.t(this, "跟随全局");
+    }
+
+    private void pickAppForLook() {
+        final List<String[]> apps = loadApps();
+        String[] labels = new String[apps.size()];
+        for (int i = 0; i < apps.size(); i++) {
+            String pkg = apps.get(i)[0];
+            boolean custom = st.appThemeOverride(pkg) >= 0 || st.appAccentOverride(pkg) != 0;
+            labels[i] = apps.get(i)[1] + (custom ? "  ·  " + Loc.t(this, "已自定义") : "");
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "选择应用"))
+                .setItems(labels, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        showAppLookDialog(apps.get(which)[0], apps.get(which)[1]);
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private void showAppLookDialog(final String pkg, final String label) {
+        int tOv = st.appThemeOverride(pkg);
+        int aOv = st.appAccentOverride(pkg);
+        final String[] items = {
+                Loc.fmt(this, "外观主题：%s", tOv < 0 ? Loc.t(this, "跟随全局")
+                        : Loc.t(this, THEME_NAMES[Math.min(THEME_NAMES.length - 1, Math.max(0, tOv))])),
+                Loc.fmt(this, "强调色：%s", aOv == 0 ? Loc.t(this, "跟随全局") : accentName(aOv)),
+                Loc.t(this, "清除此应用的设置")
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(label)
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        if (which == 0) pickAppTheme(pkg);
+                        else if (which == 1) pickAppAccent(pkg);
+                        else {
+                            st.removeAppLook(pkg);
+                            IslandController.get().notifyChanged();
+                            toast("已清除该应用的自定义外观");
+                            recreate();
+                        }
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private void pickAppTheme(final String pkg) {
+        final String[] names = new String[THEME_NAMES.length + 1];
+        names[0] = Loc.t(this, "跟随全局");
+        for (int i = 0; i < THEME_NAMES.length; i++) names[i + 1] = Loc.t(this, THEME_NAMES[i]);
+        int cur = st.appThemeOverride(pkg);
+        int checked = cur < 0 ? 0 : Math.min(THEME_NAMES.length, cur + 1);
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "分应用外观"))
+                .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setAppTheme(pkg, which == 0 ? -1 : which - 1);
+                        d.dismiss();
+                        IslandController.get().notifyChanged();
+                        toast("已设为独立外观");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private void pickAppAccent(final String pkg) {
+        final String[] names = new String[ACCENTS.length + 1];
+        names[0] = Loc.t(this, "跟随全局");
+        for (int i = 0; i < ACCENTS.length; i++) names[i + 1] = Loc.t(this, ACCENT_NAMES[i]);
+        int curColor = st.appAccentOverride(pkg);
+        int checked = 0;
+        for (int i = 0; i < ACCENTS.length; i++) if (ACCENTS[i] == curColor) checked = i + 1;
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "分应用外观"))
+                .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setAppAccent(pkg, which == 0 ? 0 : ACCENTS[which - 1]);
+                        d.dismiss();
+                        IslandController.get().notifyChanged();
+                        toast("已设为独立外观");
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    // ================= 设置备份 / 恢复 =================
+
+    private void exportSettings() {
+        String json = st.backupJson();
+        if (json == null) { toast("备份失败"); return; }
+        pendingExportJson = json;
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/json");
+            i.putExtra(Intent.EXTRA_TITLE, "TopCapsule-backup-"
+                    + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new java.util.Date()) + ".json");
+            startActivityForResult(i, REQ_EXPORT);
+        } catch (Throwable t) {
+            pendingExportJson = null;
+            toast("备份失败");
+        }
+    }
+
+    private void importSettings() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("*/*");
+            startActivityForResult(i, REQ_IMPORT);
+        } catch (Throwable t) {
+            toast("操作失败");
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            if (requestCode == REQ_EXPORT) pendingExportJson = null;
+            return;
+        }
+        final android.net.Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT) {
+            String json = pendingExportJson;
+            pendingExportJson = null;
+            if (json == null) return;
+            try {
+                OutputStream os = getContentResolver().openOutputStream(uri);
+                if (os == null) throw new java.io.IOException("no stream");
+                os.write(json.getBytes("UTF-8"));
+                os.flush();
+                os.close();
+                toast("已备份到所选文件");
+            } catch (Throwable t) {
+                toast("备份失败");
+            }
+        } else if (requestCode == REQ_IMPORT) {
+            final String content;
+            try {
+                InputStream in = getContentResolver().openInputStream(uri);
+                if (in == null) throw new java.io.IOException("no stream");
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n, total = 0;
+                while ((n = in.read(buf)) > 0) {
+                    total += n;
+                    if (total > 512 * 1024) throw new java.io.IOException("too large");
+                    bos.write(buf, 0, n);
+                }
+                in.close();
+                content = new String(bos.toByteArray(), "UTF-8");
+            } catch (Throwable t) {
+                toast("恢复失败：不是有效的顶栏胶囊备份文件");
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle(Loc.t(this, "确认恢复设置？"))
+                    .setMessage(Loc.t(this, "这会用备份文件覆盖当前全部设置（包括外观、过滤名单、手势、通知设置等），且无法撤销。"))
+                    .setPositiveButton(Loc.t(this, "恢复"), new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            if (st.restoreJson(content)) {
+                                IslandController.get().notifyChanged();
+                                IslandAccessibilityService.refreshVisibility();
+                                IslandAccessibilityService.refreshPosition();
+                                toast("恢复成功，已应用备份中的设置");
+                                recreate();
+                            } else {
+                                toast("恢复失败：不是有效的顶栏胶囊备份文件");
+                            }
+                        }
+                    })
+                    .setNegativeButton(Loc.t(this, "取消"), null)
+                    .show();
+        }
     }
 
     private void styleChips() {
@@ -883,12 +1248,17 @@ public class MainActivity extends Activity {
         if (statusLine == null) return;
         boolean a11y = IslandAccessibilityService.isConnected();
         boolean nls = IslandNotificationListener.isConnected();
-        statusLine.setText(a11y
+        statusLine.setText(Loc.t(this, a11y
                 ? (nls ? "运行中 · 音乐与通知已接入" : "运行中 · 还需开启通知使用权")
-                : "未运行 · 请开启无障碍服务");
+                : "未运行 · 请开启无障碍服务"));
 
-        setChip(a11yChip, a11y, "已开启", "去开启");
-        setChip(nlsChip, nls, "已开启", "去开启");
+        setChip(a11yChip, a11y, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
+        setChip(nlsChip, nls, Loc.t(this, "已开启"), Loc.t(this, "去开启"));
+        if (writeChip != null) {
+            boolean canWrite = false;
+            try { canWrite = Settings.System.canWrite(this); } catch (Throwable ignored) {}
+            setChip(writeChip, canWrite, Loc.t(this, "已授权"), Loc.t(this, "去授权"));
+        }
 
         if (heroCover != null) {
             Bitmap art = IslandController.get().albumArt;
@@ -907,10 +1277,10 @@ public class MainActivity extends Activity {
                 mediaLine.setText(s);
                 mediaLine.setTextColor(0xFF3C3C43);
             } else if (c.demoMode) {
-                mediaLine.setText("演示模式播放中");
+                mediaLine.setText(Loc.t(this, "演示模式播放中"));
                 mediaLine.setTextColor(0xFF3C3C43);
             } else {
-                mediaLine.setText(nls ? "未检测到播放器，可点此重试" : "需开启通知使用权");
+                mediaLine.setText(Loc.t(this, nls ? "未检测到播放器，可点此重试" : "需开启通知使用权"));
                 mediaLine.setTextColor(SECONDARY);
             }
         }
@@ -931,6 +1301,6 @@ public class MainActivity extends Activity {
     }
 
     private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, Loc.t(this, s), Toast.LENGTH_SHORT).show();
     }
 }

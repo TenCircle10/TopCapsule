@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TopCapsule</string>
+    <string name="service_notif_label">TopCapsule · Notifications &amp; Media</string>
+    <string name="accessibility_desc">TopCapsule uses an accessibility overlay to draw a small capsule near the status bar. This service is only used to draw the overlay and detect the foreground app package; it does not read screen content and collects no data.</string>
+</resources>

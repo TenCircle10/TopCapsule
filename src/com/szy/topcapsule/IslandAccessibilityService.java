@@ -145,7 +145,8 @@ public class IslandAccessibilityService extends AccessibilityService implements 
             int sw = getResources().getDisplayMetrics().widthPixels;
             int sh = getResources().getDisplayMetrics().heightPixels;
             paintW = sw;
-            paintH = Math.min(sh, (int) Math.ceil(dp(420)));
+            // 绘制层覆盖顶部 780dp：允许把胶囊拖到更大的纵向范围内而不被裁切
+            paintH = Math.min(sh, (int) Math.ceil(dp(780)));
 
             islandView = new IslandView(this, this);
             islandView.setWindowWidth(paintW);
@@ -278,6 +279,17 @@ public class IslandAccessibilityService extends AccessibilityService implements 
         if (s != null && s.islandView != null) s.islandView.onScreenChanged();
     }
 
+    /** 无障碍全局动作：截屏（Android 9+，系统会自行处理截图与通知） */
+    public static void takeScreenshot() {
+        IslandAccessibilityService s = sInstance;
+        if (s == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     /** 无障碍全局动作：锁屏（Android 9+） */
     public static void lockScreen() {
         IslandAccessibilityService s = sInstance;
@@ -295,7 +307,7 @@ public class IslandAccessibilityService extends AccessibilityService implements 
             int sw = getResources().getDisplayMetrics().widthPixels;
             int sh = getResources().getDisplayMetrics().heightPixels;
             paintW = sw;
-            paintH = Math.min(sh, (int) Math.ceil(dp(420)));
+            paintH = Math.min(sh, (int) Math.ceil(dp(780)));
             lp.width = paintW; lp.height = paintH; lp.x = 0; lp.y = 0;
             islandView.setWindowWidth(paintW);
             wm.updateViewLayout(islandView, lp);
