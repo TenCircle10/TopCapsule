@@ -88,6 +88,12 @@ public class SettingsStore {
     /** 空闲胶囊与快捷面板用「底层封面」作背景 */
     public boolean idleCover()         { return sp.getBoolean("idle_cover", true); }
     public boolean hapticsEnabled()    { return sp.getBoolean("haptics", true); }
+    /** 动效风格：0 舒缓  1 标准  2 利落（统一缩放展开/收起弹簧速度与回弹） */
+    public int motionStyle() {
+        int v = sp.getInt("motion_style", 1);
+        return v < 0 || v > 2 ? 1 : v;
+    }
+    public void setMotionStyle(int v) { sp.edit().putInt("motion_style", v).apply(); }
     /** 是否解析 Battery Monitor 常驻通知，把温度/电压/电流显示到电池胶囊 */
     public boolean batteryMonitorEnabled() { return sp.getBoolean("bm_battery", true); }
     public boolean landscapeHide()     { return sp.getBoolean("landscape_hide", false); }

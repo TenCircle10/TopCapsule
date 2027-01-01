@@ -171,6 +171,10 @@ public final class Loc {
         p("分享", "Share");
         p("复制", "Copy");
         p("关闭", "Close");
+        p("动效风格", "Motion style");
+        p("舒缓", "Gentle");
+        p("标准", "Standard");
+        p("利落", "Snappy");
         p("上滑胶囊", "Swipe up on capsule");
         p("收起隐藏胶囊", "Hide capsule");
         p("打开当前应用", "Open current app");

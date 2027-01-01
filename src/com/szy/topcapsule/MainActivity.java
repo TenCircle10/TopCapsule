@@ -647,6 +647,27 @@ public class MainActivity extends Activity {
                     }
                 });
         final String[] upOpts = {"收起隐藏胶囊", "打开快捷面板", "打开当前应用", "锁屏", "无动作"};
+        final String[] motionOpts = {"舒缓", "标准", "利落"};
+        addRow(gesture, "动效风格", Loc.fmt(this, "当前：%s", Loc.t(this, motionOpts[st.motionStyle()])),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final String[] labels = new String[motionOpts.length];
+                        for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, motionOpts[i]);
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(Loc.t(MainActivity.this, "动效风格"))
+                                .setSingleChoiceItems(labels, st.motionStyle(),
+                                        new DialogInterface.OnClickListener() {
+                                            @Override public void onClick(DialogInterface d, int which) {
+                                                st.setMotionStyle(which);
+                                                d.dismiss();
+                                                IslandController.get().notifyChanged();
+                                                recreate();
+                                            }
+                                        })
+                                .setNegativeButton(Loc.t(MainActivity.this, "取消"), null)
+                                .show();
+                    }
+                });
         addRow(gesture, "上滑胶囊", Loc.fmt(this, "当前：%s", Loc.t(this, upOpts[st.gestureSwipeUp()])),
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) {

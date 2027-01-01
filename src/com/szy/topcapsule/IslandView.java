@@ -240,9 +240,54 @@ public class IslandView extends View implements IslandController.Host {
         xS.stiffness = 340; xS.damping = 30;
         pressS.stiffness = 380; pressS.damping = 20;   // ζ≈0.51，按钮按压有体积感与回弹
         bumpS.stiffness = 400; bumpS.damping = 22;     // ζ≈0.55，整体挤压后回弹
+        applyOpenSprings();
         wS.stiffness = 290; wS.damping = 26;   // ζ≈0.76，展开更从容、收拢尾部轻回弹
         setLayerType(LAYER_TYPE_HARDWARE, null);
         loadFont();
+    }
+
+    /**
+     * 展开曲线：外壳略慢且带克制过冲（对标 Apple Island 开 0.40s/0.74、HyperOS appear 0.62），
+     * 内容独立淡入（ζ≈0.81 不抖文字），呈现「缓慢舒展 + 轻微弹跳」。
+     */
+    private float motionK() {
+        int m = st.motionStyle();
+        return m == 0 ? 0.72f : (m == 2 ? 1.38f : 1f);
+    }
+    private float motionC() {
+        int m = st.motionStyle();
+        return m == 0 ? 0.93f : (m == 2 ? 1.10f : 1f);
+    }
+    private void applyOpenSprings() {
+        float mk = motionK(), mc = motionC();
+        wS.stiffness = 210 * mk; wS.damping = 21 * mc;   // ζ≈0.72，~0.38s 到位，~3.5% 过冲
+        hS.stiffness = 200 * mk; hS.damping = 22 * mc;   // ζ≈0.78，高度不抖文字
+        rS.stiffness = 230 * mk; rS.damping = 23 * mc;
+        eS.stiffness = 240 * mk; eS.damping = 25 * mc;
+        cS.stiffness = 230 * mk; cS.damping = 25 * mc;   // 内容慢半拍淡入，形成外壳/内容分离
+        xS.stiffness = 240 * mk; xS.damping = 24 * mc;
+        aS.stiffness = 320; aS.damping = 34;   // alpha 单调不闪
+    }
+
+    /** 收起曲线：更快、几乎不过冲（Apple Island 关 0.34s/0.80），用户已做完决定不该被弹回 */
+    private void applyCloseSprings() {
+        float mk = motionK(), mc = motionC();
+        wS.stiffness = 300 * mk; wS.damping = 29 * mc;   // ζ≈0.84，~0.27s
+        hS.stiffness = 320 * mk; hS.damping = 31 * mc;
+        rS.stiffness = 320 * mk; rS.damping = 31 * mc;
+        eS.stiffness = 320 * mk; eS.damping = 31 * mc;
+        cS.stiffness = 300 * mk; cS.damping = 29 * mc;
+        xS.stiffness = 300 * mk; xS.damping = 30 * mc;
+    }
+
+    /** 隐藏曲线：卷轴利落收拢，带一点尾部回弹（HyperOS dismiss 0.97 → 略快收敛） */
+    private void applyHideSprings() {
+        float mk = motionK(), mc = motionC();
+        wS.stiffness = 360 * mk; wS.damping = 32 * mc;   // ζ≈0.84
+        hS.stiffness = 340 * mk; hS.damping = 31 * mc;
+        rS.stiffness = 360 * mk; rS.damping = 32 * mc;
+        cS.stiffness = 320 * mk; cS.damping = 30 * mc;
+        xS.stiffness = 340 * mk; xS.damping = 31 * mc;
     }
 
     private void loadFont() {
@@ -2602,6 +2647,7 @@ public class IslandView extends View implements IslandController.Host {
                             wS.setTarget(lastCollapsedW);
                             wS.kick(-Math.min(700f, Math.abs(vx)));
                         } else {
+                            applyHideSprings();
                             hideAnimating = true;
                             ui.removeCallbacks(autoCollapseRun);
                             wS.jumpTo(Math.max(dp(2), idleW() * (1f - clamp01(Math.abs(mdx) / dp(56)))));
@@ -2733,6 +2779,7 @@ public class IslandView extends View implements IslandController.Host {
         else if (act == 2) IslandActions.openForegroundApp();
         else if (act == 3) IslandActions.lockScreen();
         else if (act == 0) {
+            applyHideSprings();
             swipeHidden = true;
             expanded = false;
             ui.removeCallbacks(autoCollapseRun);
@@ -2763,16 +2810,18 @@ public class IslandView extends View implements IslandController.Host {
     // ================= 对外 =================
 
     public void expand() {
+        applyOpenSprings();
         IslandActions.cancelTransientRestore();
         if (ctl.state == IslandController.ST_NONE) ctl.setState(IslandController.ST_QUICK, 0);
         expanded = true;
         retargetAll();
-        wS.kick(dp(55));         // 入场轻微过冲，避免二次来回
+        wS.kick(dp(45));         // 舒展入场 + 轻微弹跳，不来回抽搐
         scheduleAutoCollapse();
         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     public void collapse() {
+        applyCloseSprings();
         expanded = false;
         pressedIdx = -1;
         seekDrag = false;
@@ -2785,11 +2834,12 @@ public class IslandView extends View implements IslandController.Host {
             IslandActions.restoreBase();
         }
         retargetAll();
-        wS.kick(-dp(40));        // 收起轻微收腰，不产生来回抽搐
+        wS.kick(-dp(30));        // 收起利落，不产生来回抽搐
         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     public void openQuick() {
+        applyOpenSprings();
         IslandActions.cancelTransientRestore();
         expanded = true;
         ctl.setState(IslandController.ST_QUICK, 0);
