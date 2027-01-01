@@ -137,7 +137,7 @@
 bash build.sh --clean --check
 ```
 
-- 产物：`build/TopCapsule-1.6.0.apk`；安装包只在 GitHub Release 发布，不在仓库或同步目录中归档
+- 产物：`build/TopCapsule-1.6.0.apk`；发布时上传 GitHub Release，并同步到本机分发目录 `D:\szy\TemporarySend\APK安装包\`（先备份核验后删除旧 TopCapsule 包再放新包，此为固定流程）
 - 首次构建会在 `build/keys/topcapsule.jks` 生成独立密钥库（密码默认 `topcapsule`，可用 `KEYSTORE_PASS` 覆盖）；请妥善保管，后续升级需使用同一密钥。
 - `--check` 会打印 badging 权限清单与签名校验结果；不加 `--clean` 为增量（当前脚本增量模式仅提示）。
 - 可通过 `JDK_HOME`、`ANDROID_SDK_ROOT` 覆盖工具路径。
