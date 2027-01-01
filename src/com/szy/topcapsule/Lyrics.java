@@ -264,10 +264,10 @@ public class Lyrics {
 
     // ================= 网络 =================
 
-    /** 双源并发 + 短超时：谁先拿到合格歌词就先上屏，避免串行等待 3~10 秒 */
+    /** 三源并发 + 短超时：lrclib / 网易云 / 哔哩哔哩 AI 字幕，谁先拿到合格结果就先上屏 */
     private static String fetch(String k, String title, String artist, String album, long durationMs) {
-        final String[] res = new String[2];
-        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(2);
+        final String[] res = new String[3];
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(3);
         Thread t1 = new Thread(new Runnable() {
             @Override public void run() {
                 try {
@@ -288,10 +288,20 @@ public class Lyrics {
                 } finally { latch.countDown(); }
             }
         }, "lyrics-netease");
-        t1.setDaemon(true); t2.setDaemon(true);
-        t1.start(); t2.start();
+        Thread t3 = new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    res[2] = fromBilibili(title, artist, durationMs);
+                    if (res[2] != null) Log.i(TAG, "hit bilibili subtitle: " + title);
+                } catch (Throwable t) {
+                    Log.w(TAG, "bilibili " + t.getClass().getSimpleName());
+                } finally { latch.countDown(); }
+            }
+        }, "lyrics-bilibili");
+        t1.setDaemon(true); t2.setDaemon(true); t3.setDaemon(true);
+        t1.start(); t2.start(); t3.start();
         try { latch.await(3600L, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Throwable ignored) {}
-        String lrc = res[0] != null ? res[0] : res[1];
+        String lrc = res[0] != null ? res[0] : (res[1] != null ? res[1] : res[2]);
         if (lrc != null) writeCache(k, lrc);
         return lrc;
     }
@@ -416,6 +426,8 @@ public class Lyrics {
     private static String norm(String s) {
         if (s == null) return "";
         String t = s.toLowerCase();
+        // 副标题用 | 分隔（如「空 | 怎么越看越中庸」），比对时以主标题为准
+        t = t.replaceAll("[|｜].*$", " ");
         t = t.replaceAll("[\\(\\)\\[\\]\\{\\}（）【】]", " ");
         t = t.replaceAll("(?i)\\b(feat|ft|featuring|prod|remaster(ed)?|live|version|edit|mix|acoustic|demo)\\b.*$", " ");
         t = t.replaceAll("[\\p{Punct}\\s·•・、，。！？：；“”‘’…—-]+", "");
@@ -425,7 +437,9 @@ public class Lyrics {
     /** 送去搜索的歌名：只去掉括号与破折号尾巴，保留原始大小写与空格 */
     private static String queryTitle(String title) {
         if (title == null) return "";
-        String t = title.replaceAll("[\\(\\)\\[\\]（）【】]", " ");
+        // 去掉 | / ｜ 后的副标题，避免整串拿去搜索命中不到原曲（如陈粒「空 | 怎么越看越中庸」）
+        String t = title.split("[|｜]", 2)[0];
+        t = t.replaceAll("[\\(\\)\\[\\]（）【】]", " ");
         t = t.replaceAll("(?i)\\s*[-–—]\\s*(remaster(ed)?|live|acoustic|demo|version|edit).*$", " ");
         t = t.replaceAll("(?i)\\b(feat\\.?|ft\\.?|featuring)\\s+.*$", " ");
         return t.replaceAll("\\s+", " ").trim();
@@ -465,6 +479,79 @@ public class Lyrics {
             }
         }
         return ta.length == 0 ? 0 : Math.min(1.0, hit / (double) ta.length);
+    }
+
+    /**
+     * 哔哩哔哩 AI 字幕：视频没有歌词时，按标题检索公开视频并拉取官方/AI 字幕。
+     * 仅作第三顺位兜底，失败时静默返回 null，不影响音乐歌词。
+     */
+    private static String fromBilibili(String title, String artist, long durationMs) throws Exception {
+        String q = queryTitle(title);
+        if (q.isEmpty()) return null;
+        String search = http("https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword="
+                + enc(q) + "&page=1", "https://www.bilibili.com/");
+        if (search == null || search.isEmpty()) return null;
+        JSONObject data = new JSONObject(search).optJSONObject("data");
+        JSONArray vids = data == null ? null : data.optJSONArray("result");
+        if (vids == null || vids.length() == 0) return null;
+
+        String bestBvid = null;
+        double bestScore = 0;
+        for (int i = 0; i < vids.length() && i < 10; i++) {
+            JSONObject o = vids.optJSONObject(i);
+            if (o == null) continue;
+            String bvid = o.optString("bvid", "");
+            if (bvid.isEmpty()) continue;
+            String vt = o.optString("title", "").replaceAll("<[^>]+>", "");
+            String va = o.optString("author", "");
+            String dur = o.optString("duration", "");
+            long dsec = 0;
+            try {
+                String[] pp = dur.split(":");
+                if (pp.length == 2) dsec = Long.parseLong(pp[0]) * 60 + Long.parseLong(pp[1]);
+                else if (pp.length == 3) dsec = Long.parseLong(pp[0]) * 3600
+                        + Long.parseLong(pp[1]) * 60 + Long.parseLong(pp[2]);
+            } catch (Throwable ignored) {}
+            double sc = score(vt, va, dsec, title, artist, durationMs);
+            if (sc > bestScore) { bestScore = sc; bestBvid = bvid; }
+        }
+        if (bestBvid == null || bestScore < 55) return null;
+
+        String pv = http("https://api.bilibili.com/x/player/v2?bvid=" + enc(bestBvid),
+                "https://www.bilibili.com/video/" + bestBvid);
+        if (pv == null || pv.isEmpty()) return null;
+        JSONObject pd = new JSONObject(pv).optJSONObject("data");
+        JSONObject sub = pd == null ? null : pd.optJSONObject("subtitle");
+        JSONArray subs = sub == null ? null : sub.optJSONArray("subtitles");
+        if (subs == null || subs.length() == 0) return null;
+
+        String url = null;
+        for (int i = 0; i < subs.length(); i++) {
+            JSONObject o = subs.optJSONObject(i);
+            if (o == null) continue;
+            String u = o.optString("subtitle_url", "");
+            if (u.isEmpty()) continue;
+            if (url == null) url = u;
+            if (o.optString("lan", "").startsWith("zh")) { url = u; break; }
+        }
+        if (url == null) return null;
+        if (url.startsWith("//")) url = "https:" + url;
+        String body = http(url, "https://www.bilibili.com/");
+        if (body == null || body.isEmpty()) return null;
+        JSONArray lines = new JSONObject(body).optJSONArray("body");
+        if (lines == null || lines.length() == 0) return null;
+
+        StringBuilder lrc = new StringBuilder();
+        for (int i = 0; i < lines.length(); i++) {
+            JSONObject b = lines.optJSONObject(i);
+            if (b == null) continue;
+            String c = b.optString("content", "").trim();
+            if (c.isEmpty()) continue;
+            long ms = (long) (b.optDouble("from", 0) * 1000);
+            lrc.append('[').append(String.format(java.util.Locale.ROOT, "%02d:%06.3f",
+                    ms / 60000, (ms % 60000) / 1000.0)).append(']').append(c).append('\n');
+        }
+        return lrc.length() > 0 ? lrc.toString() : null;
     }
 
     private static String http(String url, String referer) throws Exception {
