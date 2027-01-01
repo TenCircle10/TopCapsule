@@ -2,7 +2,7 @@
 
 一个运行在 Android 8.0+（API 26）的顶部胶囊悬浮窗应用：在状态栏居中挖孔区域绘制胶囊，呈现通知、媒体播放、计时器、电池/耳机/手电筒状态、快捷操作面板与空闲时钟。基于 MIT 协议的开源项目 **SmartIsland** 改造，使用独立包名 `com.szy.topcapsule`、自有应用名与原创素材，由独立密钥签名。
 
-> 当前版本：`1.5.5`（versionCode 22），targetSdk 32。
+> 当前版本：`1.5.6`（versionCode 23），targetSdk 32。
 
 ## 与原项目相比的改动
 
@@ -121,7 +121,7 @@
 bash build.sh --clean --check
 ```
 
-- 产物：`build/TopCapsule-1.5.5.apk`；安装包只在 GitHub Release 发布，不在仓库或同步目录中归档
+- 产物：`build/TopCapsule-1.5.6.apk`；安装包只在 GitHub Release 发布，不在仓库或同步目录中归档
 - 首次构建会在 `build/keys/topcapsule.jks` 生成独立密钥库（密码默认 `topcapsule`，可用 `KEYSTORE_PASS` 覆盖）；请妥善保管，后续升级需使用同一密钥。
 - `--check` 会打印 badging 权限清单与签名校验结果；不加 `--clean` 为增量（当前脚本增量模式仅提示）。
 - 可通过 `JDK_HOME`、`ANDROID_SDK_ROOT` 覆盖工具路径。

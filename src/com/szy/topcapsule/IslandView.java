@@ -171,6 +171,7 @@ public class IslandView extends View implements IslandController.Host {
     private final Spring dualSwapS = new Spring(0f);
     private boolean dualSwapped = false;
     private boolean dotTap = false;
+    private boolean pressedAny = false;
     private float dualLeftCx = 0f, dualRightCx = 0f, dualFullW = 0f;
     private float dualDotD = dp(34f);
     private android.view.VelocityTracker swipeVt;
@@ -258,7 +259,6 @@ public class IslandView extends View implements IslandController.Host {
         pressS.stiffness = 380; pressS.damping = 20;   // ζ≈0.51，按钮按压有体积感与回弹
         bumpS.stiffness = 400; bumpS.damping = 22;     // ζ≈0.55，整体挤压后回弹
         applyOpenSprings();
-        wS.stiffness = 290; wS.damping = 26;   // ζ≈0.76，展开更从容、收拢尾部轻回弹
         dualSwapS.stiffness = 320; dualSwapS.damping = 24;
         setLayerType(LAYER_TYPE_HARDWARE, null);
         loadFont();
@@ -396,13 +396,14 @@ public class IslandView extends View implements IslandController.Host {
             expanded = false;
             ui.removeCallbacks(autoCollapseRun);
             wS.jumpTo(0f);
-            aS.setTarget(0f);
-            cS.setTarget(0f);
+            // 画面已完全不可见，直接归零，避免隐藏后 aS 空转及再次唤出时 alpha 错层
+            aS.jumpTo(0f);
+            cS.jumpTo(0f);
             startLoop();
         }
         if (collapseAnimating && wS.position <= Math.max(dp(10), lastCollapsedW)) {
             collapseAnimating = false;
-            collapse();
+            collapse(false);
             startLoop();
         }
 
@@ -2752,6 +2753,7 @@ public class IslandView extends View implements IslandController.Host {
                 downX = x;
                 downY = y;
                 dotTap = false;
+                pressedAny = false;
                 if (!expanded && ctl.secondaryState != IslandController.ST_NONE) {
                     float dotX = dualLeftCx;
                     if (Math.abs(x - dotX) < dualDotD * 0.8f
@@ -2806,6 +2808,7 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (expanded) {
                     pressedIdx = hitBtn(x, y);
+                    pressedAny = pressedIdx >= 0;
                     if (pressedIdx >= 0) {
                         int hit = pressedIdx;
                         pressS.jumpTo(0.94f);
@@ -3067,12 +3070,15 @@ public class IslandView extends View implements IslandController.Host {
                     return true;
                 }
                 if (expanded) {
-                    if (pressedIdx >= 0) {
+                    if (pressedAny) {
                         pressS.retarget(1f, dp(90));
                         bumpS.retarget(1f, dp(70));
                         startLoop();
-                        if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        if (pressedIdx >= 0 && st.hapticsEnabled()) {
+                            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        }
                     }
+                    pressedAny = false;
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (tapSecondPending) {
                             tapSecondPending = false;
@@ -3200,7 +3206,9 @@ public class IslandView extends View implements IslandController.Host {
         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
-    public void collapse() {
+    public void collapse() { collapse(true); }
+
+    private void collapse(boolean haptic) {
         applyCloseSprings();
         expanded = false;
         pressedIdx = -1;
@@ -3215,7 +3223,7 @@ public class IslandView extends View implements IslandController.Host {
         }
         retargetAll();
         wS.kick(-dp(8));         // 收起从容，不产生来回抽搐
-        if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+        if (haptic && st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
     }
 
     public void openQuick() {
