@@ -98,6 +98,30 @@ public class SettingsStore {
     public boolean batteryMonitorEnabled() { return sp.getBoolean("bm_battery", true); }
     /** 是否解析 Tomato 番茄钟常驻通知，显示倒计时胶囊（只读） */
     public boolean tomatoEnabled() { return sp.getBoolean("tomato_capsule", true); }
+
+    // ---------- 内置电量与温度提醒 ----------
+    public boolean batteryAlertEnabled() { return sp.getBoolean("battery_alert", true); }
+    public boolean tempAlertEnabled()    { return sp.getBoolean("temp_alert", true); }
+    /** 低电量阈值 5~40%，默认 20% */
+    public int lowBatteryPct() {
+        return Math.max(5, Math.min(40, (int) sp.getFloat("low_battery_pct", 20f)));
+    }
+    /** 紧急低电量阈值 1~20%，默认 10% */
+    public int critBatteryPct() {
+        return Math.max(1, Math.min(20, (int) sp.getFloat("crit_battery_pct", 10f)));
+    }
+    /** 高电量阈值 70~100%，默认 90% */
+    public int highBatteryPct() {
+        return Math.max(70, Math.min(100, (int) sp.getFloat("high_battery_pct", 90f)));
+    }
+    public void setBatteryPreset(int low, int crit, int high) {
+        sp.edit().putFloat("low_battery_pct", low)
+                .putFloat("crit_battery_pct", crit)
+                .putFloat("high_battery_pct", high).apply();
+    }
+    /** 开机自启（RECEIVE_BOOT_COMPLETED）：仅拉起前台保活，不自动回写无障碍开关 */
+    public boolean bootAutostart() { return sp.getBoolean("boot_autostart", false); }
+    public void setBootAutostart(boolean v) { sp.edit().putBoolean("boot_autostart", v).apply(); }
     public boolean landscapeHide()     { return sp.getBoolean("landscape_hide", false); }
 
     /** 歌词（离线缓存 + 在线拉取） */

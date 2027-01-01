@@ -331,9 +331,24 @@ public class IslandActions {
         } catch (Throwable ignored) {}
     }
 
+    /** 内置电量 / 温度提醒：复用临时胶囊，文案由系统广播计算 */
+    public static void showBatteryAlert(String title, String text, boolean hot) {
+        showBatteryAlert(title, text, hot, 5500L);
+    }
+
+    public static void showBatteryAlert(String title, String text, boolean hot, long durationMs) {
+        ctl.batteryAlertTitle = title;
+        ctl.batteryAlertText = text;
+        ctl.batteryAlertHot = hot;
+        showTransient(IslandController.ST_BATTERY_ALERT, durationMs);
+        vibrate(hot ? 32 : 18);
+    }
+
     /** 快捷面板：截屏（Android 9+ 无障碍全局动作） */
     public static void takeScreenshot() {
-        try { IslandAccessibilityService.takeScreenshot(); } catch (Throwable ignored) {}
+        boolean ok = false;
+        try { ok = IslandAccessibilityService.takeScreenshot(); } catch (Throwable ignored) {}
+        showBatteryAlert(ok ? "截屏已触发" : "截屏不可用", "", false, 2200L);
         vibrate(24);
     }
 

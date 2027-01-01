@@ -21,6 +21,7 @@ public class IslandController {
     public static final int ST_FLASHLIGHT = 7;
     public static final int ST_TIMER_DONE = 8;
     public static final int ST_QUICK = 9;
+    public static final int ST_BATTERY_ALERT = 10;
 
     public interface Host {
         void onStateChanged();
@@ -77,6 +78,12 @@ public class IslandController {
     public volatile boolean fastCharge = false;
     /** 由 Battery Monitor 通知解析出的电量详情（温度/电压/电流等） */
     public volatile String batteryExtra = null;
+    /** 系统 ACTION_BATTERY_CHANGED 读取的电池温度（°C，-999 表示不可用） */
+    public volatile int batteryTempC = -999;
+    /** 内置电量/温度提醒内容 */
+    public volatile CharSequence batteryAlertTitle = null;
+    public volatile CharSequence batteryAlertText = null;
+    public volatile boolean batteryAlertHot = false;
     /** 刚插上电源的时刻：只有这一刻才自动弹开充电卡，之后保持折叠小胶囊 */
     public volatile long chargePeekAt = 0L;
 

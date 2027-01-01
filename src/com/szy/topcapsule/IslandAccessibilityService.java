@@ -281,14 +281,15 @@ public class IslandAccessibilityService extends AccessibilityService implements 
     }
 
     /** 无障碍全局动作：截屏（Android 9+，系统会自行处理截图与通知） */
-    public static void takeScreenshot() {
+    public static boolean takeScreenshot() {
         IslandAccessibilityService s = sInstance;
-        if (s == null) return;
+        if (s == null) return false;
         try {
             if (Build.VERSION.SDK_INT >= 28) {
-                s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
+                return s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
             }
         } catch (Throwable ignored) {}
+        return false;
     }
 
     /** 无障碍全局动作：锁屏（Android 9+） */
@@ -431,9 +432,11 @@ public class IslandAccessibilityService extends AccessibilityService implements 
         }
     };
 
+    /** 电量/温度提醒去重标记：每个阈值只在跨越时提醒一次 */
+    private boolean alertedLow, alertedCrit, alertedHigh, alertedTemp;
+
     private void onBattery(Intent i) {
         try {
-            if (st != null && !st.chargingEnabled()) return;
             IslandController ct = IslandController.get();
             int status = i.getIntExtra("status", -1);
             boolean nowCharging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING
@@ -442,7 +445,12 @@ public class IslandAccessibilityService extends AccessibilityService implements 
             int scale = i.getIntExtra("scale", 100);
             ct.batteryLevel = scale > 0 ? level * 100 / scale : level;
             int volt = i.getIntExtra("voltage", 0);
+            int temp10 = i.getIntExtra("temperature", -1);
+            int tempC = temp10 > 0 ? Math.round(temp10 / 10f) : -999;
+            ct.batteryTempC = tempC;
             ct.fastCharge = nowCharging && volt >= 9000;
+            checkBatteryAlerts(ct, ct.batteryLevel, nowCharging, tempC);
+            if (st != null && !st.chargingEnabled()) return;
             if (nowCharging && !ct.charging) {
                 IslandActions.beginCharging();
             } else if (!nowCharging && ct.charging) {
@@ -451,5 +459,41 @@ public class IslandAccessibilityService extends AccessibilityService implements 
                 ct.charging = nowCharging;
             }
         } catch (Throwable ignored) {}
+    }
+
+    /**
+     * 内置电量与高温提醒：下降/上升跨越阈值各一次，高温需回落到 38°C 以下才解除。
+     * 与 Battery Monitor 状态栏通知解耦（其通知仅用于读取温度/电压/电流详情）。
+     */
+    private void checkBatteryAlerts(IslandController ct, int level, boolean charging, int tempC) {
+        if (st == null || level < 0 || level > 100 || st.inDndWindow()) return;
+        if (st.batteryAlertEnabled()) {
+            if (!charging) {
+                if (level > st.lowBatteryPct()) { alertedLow = false; alertedCrit = false; }
+                int crit = st.critBatteryPct();
+                if (level <= crit && !alertedCrit) {
+                    alertedCrit = true;
+                    alertedLow = true;
+                    IslandActions.showBatteryAlert(Loc.t(this, "电量即将耗尽"), level + "%", false);
+                } else if (level <= st.lowBatteryPct() && !alertedLow) {
+                    alertedLow = true;
+                    IslandActions.showBatteryAlert(Loc.t(this, "电量偏低"), level + "%", false);
+                }
+            } else {
+                if (level < st.highBatteryPct()) alertedHigh = false;
+                if (level >= st.highBatteryPct() && !alertedHigh) {
+                    alertedHigh = true;
+                    IslandActions.showBatteryAlert(Loc.t(this, "电量已充足"), level + "%", false);
+                }
+            }
+        }
+        if (st.tempAlertEnabled() && tempC > 0) {
+            int limit = charging ? 40 : 43;
+            if (tempC < 38) alertedTemp = false;
+            if (tempC >= limit && !alertedTemp) {
+                alertedTemp = true;
+                IslandActions.showBatteryAlert(Loc.t(this, "设备温度偏高"), tempC + "°C", true);
+            }
+        }
     }
 }

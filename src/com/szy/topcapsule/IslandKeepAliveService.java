@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
+import android.content.BroadcastReceiver;
 import android.content.Intent;
 import android.os.Build;
 import android.os.IBinder;
@@ -65,5 +66,35 @@ public class IslandKeepAliveService extends Service {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         } catch (Throwable ignored) {}
         try { startForeground(NOTIF_ID, b.build()); } catch (Throwable ignored) {}
+    }
+
+    /** 开机自启入口：仅拉起前台保活，无障碍开关仍完全由用户手动确认 */
+    public static class Boot extends BroadcastReceiver {
+        @Override public void onReceive(Context c, Intent i) {
+            if (i == null || !Intent.ACTION_BOOT_COMPLETED.equals(i.getAction())) return;
+            SettingsStore st = new SettingsStore(c);
+            if (!st.bootAutostart()) return;
+            start(c);
+            if (IslandAccessibilityService.isConnected()) return;
+            try {
+                NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm == null) return;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    nm.createNotificationChannel(new NotificationChannel(CHANNEL,
+                            c.getString(R.string.keepalive_channel), NotificationManager.IMPORTANCE_LOW));
+                }
+                Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                        ? new Notification.Builder(c, CHANNEL) : new Notification.Builder(c);
+                b.setSmallIcon(R.drawable.ic_stat)
+                        .setContentTitle(Loc.t(c, "顶栏胶囊已开机启动"))
+                        .setContentText(Loc.t(c, "请开启无障碍服务以继续显示胶囊"))
+                        .setAutoCancel(true);
+                Intent open = new Intent(c, MainActivity.class);
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                b.setContentIntent(PendingIntent.getActivity(c, 0, open,
+                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
+                nm.notify(NOTIF_ID + 1, b.build());
+            } catch (Throwable ignored) {}
+        }
     }
 }

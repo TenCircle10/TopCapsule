@@ -7,6 +7,7 @@ import android.app.TimePickerDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.ComponentName;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
@@ -481,6 +482,20 @@ public class MainActivity extends Activity {
         PowerManager pm0 = (PowerManager) getSystemService(POWER_SERVICE);
         boolean ignoreBat = pm0 != null && pm0.isIgnoringBatteryOptimizations(getPackageName());
         batteryChip = stateChip(ignoreBat);
+        addRow(perm, "开机自启", "开机后拉起前台保活；仍需手动开启无障碍服务",
+                switchWith(st.bootAutostart(), new IslandSwitch.OnChange() {
+                    @Override public void onChanged(boolean v) {
+                        try {
+                            getPackageManager().setComponentEnabledSetting(
+                                    new ComponentName(MainActivity.this, IslandKeepAliveService.Boot.class),
+                                    v ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                                            : PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                                    PackageManager.DONT_KILL_APP);
+                            st.setBootAutostart(v);
+                            toast(v ? "已开启开机自启" : "已关闭开机自启");
+                        } catch (Throwable t) { toast("操作失败"); }
+                    }
+                }), null);
         addRow(perm, "电池优化白名单", "避免锁屏或省电策略冻结胶囊服务",
                 batteryChip, new View.OnClickListener() { @Override public void onClick(View v) {
                     try {
@@ -868,6 +883,22 @@ public class MainActivity extends Activity {
                         ? Loc.t(this, "读取常驻通知中的温度/电压/电流")
                         : Loc.fmt(this, "当前：%s", IslandController.get().batteryExtra),
                 iosSwitch("bm_battery", true), null);
+        // ---------- 电量与温度提醒 ----------
+        header(root, "电量与温度提醒");
+        LinearLayout batCard = card(root);
+        addRow(batCard, "内置电量提醒", "下降/上升跨越阈值各提醒一次，不重复刷屏",
+                iosSwitch("battery_alert", true), null);
+        addSliderRow(batCard, "低电量阈值", "low_battery_pct", 5, 40, "%");
+        addSliderRow(batCard, "紧急低电量", "crit_battery_pct", 1, 20, "%");
+        addSliderRow(batCard, "高电量阈值", "high_battery_pct", 70, 100, "%");
+        addRow(batCard, "电量提醒预设", "20 / 10 / 90（默认）· 30 / 15 / 85 · 15 / 5 / 95",
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickBatteryPreset(); }
+                });
+        addRow(batCard, "高温提醒", "充电 ≥40°C / 未充电 ≥43°C，回落到 38°C 以下解除",
+                iosSwitch("temp_alert", true), null);
+        note(batCard, "电量与温度来自系统电池广播，无需额外权限，也不依赖 Battery Monitor；Battery Monitor 的常驻通知只用于读取温度/电压/电流详情。勿扰时段内不弹提醒。");
+
         addRow(feat, "番茄钟胶囊", "从 Tomato 常驻通知读取倒计时（只读，不代点控制）",
                 iosSwitch("tomato_capsule", true), null);
         addRow(feat, "计时器", "快捷面板内置倒计时", iosSwitch("timer", true), null);
@@ -1248,6 +1279,28 @@ public class MainActivity extends Activity {
                     @Override public void onClick(DialogInterface d, int which) {
                         st.putGesture(key, values[which]);
                         d.dismiss();
+                        recreate();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private void pickBatteryPreset() {
+        final String[] names = {"20 / 10 / 90（默认）", "30 / 15 / 85（保守）", "15 / 5 / 95（宽松）"};
+        final int[][] vals = {{20, 10, 90}, {30, 15, 85}, {15, 5, 95}};
+        int cur = 0;
+        for (int i = 0; i < vals.length; i++) {
+            if (vals[i][0] == st.lowBatteryPct() && vals[i][1] == st.critBatteryPct()
+                    && vals[i][2] == st.highBatteryPct()) cur = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "电量提醒预设"))
+                .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setBatteryPreset(vals[which][0], vals[which][1], vals[which][2]);
+                        d.dismiss();
+                        toast("已更新电量提醒预设");
                         recreate();
                     }
                 })

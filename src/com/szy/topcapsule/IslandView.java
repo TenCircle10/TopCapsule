@@ -61,7 +61,7 @@ public class IslandView extends View implements IslandController.Host {
     private static final int ICON_PLAY = 1, ICON_PAUSE = 2, ICON_PREV = 3, ICON_NEXT = 4,
             ICON_TORCH = 5, ICON_MOON = 6, ICON_LOCK = 12,
             ICON_SHOT = 13, ICON_SUN_PLUS = 14, ICON_SUN_MINUS = 15,
-            ICON_HEART = 16, ICON_LYRICS = 17;
+            ICON_HEART = 16, ICON_LYRICS = 17, ICON_TEMP = 18;
 
     private final SettingsStore st;
     private final IslandController ctl = IslandController.get();
@@ -677,6 +677,13 @@ public class IslandView extends View implements IslandController.Host {
                 case IslandController.ST_HEADSET: tw = Math.max(tw, scaled(132) * hs); th = Math.max(th, dp(36) * hs); break;
                 case IslandController.ST_FLASHLIGHT: tw = Math.max(tw, scaled(132) * hs); th = Math.max(th, dp(36) * hs); break;
                 case IslandController.ST_TIMER_DONE: tw = Math.max(tw, scaled(126) * hs); th = Math.max(th, dp(38) * hs); break;
+                case IslandController.ST_BATTERY_ALERT: {
+                    String lbl = ctl.batteryAlertTitle == null ? tr("电量提醒") : ctl.batteryAlertTitle.toString();
+                    String val = ctl.batteryAlertText == null ? "" : " " + ctl.batteryAlertText;
+                    tw = Math.max(tw, fitWidth(lbl + val, 12.5f, 14 + 7 + 16, 120, 260) * hs);
+                    th = Math.max(th, dp(38) * hs);
+                    break;
+                }
             }
             // 高度可到 1.6 倍，但宽度不能超出屏幕
             float maxW = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(10);
@@ -1261,6 +1268,14 @@ public class IslandView extends View implements IslandController.Host {
                 drawIconText(c, ICON_CHECK, tr("计时结束"), pillCx, cy, 12.5f * hs, 0xFF30D158, colText, a, hs);
                 break;
             }
+            case IslandController.ST_BATTERY_ALERT: {
+                String lbl = ctl.batteryAlertTitle == null ? tr("电量提醒") : ctl.batteryAlertTitle.toString();
+                String val = ctl.batteryAlertText == null ? "" : " " + ctl.batteryAlertText;
+                int ic = ctl.batteryAlertHot ? ICON_TEMP : ICON_BOLT;
+                int col = ctl.batteryAlertHot ? 0xFFFF9F0A : 0xFFFFD60A;
+                drawIconText(c, ic, lbl + val, pillCx, cy, 12.5f * hs, col, colText, a, hs);
+                break;
+            }
             default: {
                 // 空闲态：优先显示刚到达的通知，其次正在播放的音乐（若状态尚未切回），最后才是时钟
                 boolean recentNotif = ctl.notifTitle != null && st.notifEnabled() && appAllowed()
@@ -1599,6 +1614,21 @@ public class IslandView extends View implements IslandController.Host {
                         15f, colText, true, Paint.Align.CENTER, a, w - 2 * pad);
                 break;
             }
+            case IslandController.ST_BATTERY_ALERT: {
+                text(c, tr("电量与温度提醒"), left + pad, top + dp(22), 10.5f, colSub, false,
+                        Paint.Align.LEFT, a, w - 2 * pad);
+                text(c, ctl.batteryAlertTitle == null ? tr("电量提醒") : ctl.batteryAlertTitle.toString(),
+                        left + w / 2f, top + dp(74), 24f, ctl.batteryAlertHot ? 0xFFFF9F0A : 0xFFFFD60A,
+                        true, Paint.Align.CENTER, a, w - 2 * pad);
+                text(c, ctl.batteryAlertText == null ? "" : ctl.batteryAlertText.toString(),
+                        left + w / 2f, top + dp(108), 32f, colText, true,
+                        Paint.Align.CENTER, a, w - 2 * pad);
+                if (st.batteryMonitorEnabled() && ctl.batteryExtra != null && !ctl.batteryExtra.isEmpty()) {
+                    text(c, ctl.batteryExtra, left + w / 2f, top + dp(136), 10.5f,
+                            colSub, false, Paint.Align.CENTER, a, w - 2 * pad);
+                }
+                break;
+            }
             case IslandController.ST_TIMER_DONE: {
                 drawIcon(c, ICON_CHECK, left + w / 2f, top + dp(52), dp(24), 0xFF30D158, a);
                 text(c, tr("计时结束"), left + w / 2f, top + dp(96), 15f, colText, true,
@@ -1622,22 +1652,22 @@ public class IslandView extends View implements IslandController.Host {
                     Runnable act;
                     if (SettingsStore.QB_DND.equals(key)) {
                         lbl = tr("勿扰"); icon = ICON_MOON;
-                        act = new Runnable() { public void run() { IslandActions.toggleDnd(); } };
+                        act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.toggleDnd(); } }); } };
                     } else if (SettingsStore.QB_LOCK.equals(key)) {
                         lbl = tr("锁屏"); icon = ICON_LOCK;
-                        act = new Runnable() { public void run() { IslandActions.lockScreen(); } };
+                        act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.lockScreen(); } }); } };
                     } else if (SettingsStore.QB_SHOT.equals(key)) {
                         lbl = tr("截屏"); icon = ICON_SHOT;
-                        act = new Runnable() { public void run() { IslandActions.takeScreenshot(); } };
+                        act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.takeScreenshot(); } }); } };
                     } else if (SettingsStore.QB_BRIGHT_UP.equals(key)) {
                         lbl = tr("亮度 +"); icon = ICON_SUN_PLUS;
-                        act = new Runnable() { public void run() { IslandActions.brightnessStep(1); } };
+                        act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.brightnessStep(1); } }); } };
                     } else if (SettingsStore.QB_BRIGHT_DOWN.equals(key)) {
                         lbl = tr("亮度 −"); icon = ICON_SUN_MINUS;
-                        act = new Runnable() { public void run() { IslandActions.brightnessStep(-1); } };
+                        act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.brightnessStep(-1); } }); } };
                     } else {
                         lbl = tr(ctl.torchOn ? "关手电筒" : "手电筒"); icon = ICON_TORCH;
-                        act = new Runnable() { public void run() { IslandActions.setTorch(!ctl.torchOn); } };
+                        act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.setTorch(!ctl.torchOn); } }); } };
                     }
                     btns.add(mkBtn(left + pad + i * (bwid + gapQ), rowY - dp(17), bwid, dp(34),
                             lbl, icon, act, false));
@@ -1651,12 +1681,18 @@ public class IslandView extends View implements IslandController.Host {
                     final int m = mins[i];
                     btns.add(mkBtn(left + pad + i * (tw2 + dp(10)), top + dp(104), tw2, dp(32),
                             Loc.fmt(getContext(), "%d 分钟", m), 0,
-                            new Runnable() { public void run() { IslandActions.startTimer(m * 60); } }, false));
+                            new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.startTimer(m * 60); } }); } }, false));
                 }
                 drawBtnRow(c, a);
                 break;
             }
         }
+    }
+
+    /** 快捷面板动作：先收起展开卡片，再执行动作，避免临时状态恢复时跳回音乐/视频展开卡 */
+    private void runQuick(Runnable act) {
+        if (expanded) collapse();
+        act.run();
     }
 
     // ================= 音乐卡（模糊封面 + 模糊歌词） =================
@@ -2248,6 +2284,7 @@ public class IslandView extends View implements IslandController.Host {
             case ICON_SUN_MINUS: drawBrightness(c, x, y, size * 0.5f, color, a, false); break;
             case ICON_HEART: drawHeart(c, x, y, size * 0.5f, color, a); break;
             case ICON_LYRICS: drawLyricsIcon(c, x, y, size * 0.5f, color, a); break;
+            case ICON_TEMP: drawTempIcon(c, x, y, size * 0.5f, color, a); break;
         }
     }
 
@@ -2263,6 +2300,20 @@ public class IslandView extends View implements IslandController.Host {
         pp.cubicTo(x - s * 1.45f, y - s * 0.05f, x - s * 0.78f, y - s * 1.05f, x, y - s * 0.35f);
         pp.cubicTo(x + s * 0.78f, y - s * 1.05f, x + s * 1.45f, y - s * 0.05f, x, y + s * 0.85f);
         c.drawPath(pp, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** 高温提醒：温度计 */
+    private void drawTempIcon(Canvas c, float x, float y, float s, int color, float a) {
+        p.setColor(color); p.setAlpha((int) (255 * a));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.2f, s * 0.16f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        c.drawRoundRect(x - s * 0.24f, y - s * 0.92f, x + s * 0.24f, y + s * 0.55f,
+                s * 0.24f, s * 0.24f, p);
+        c.drawCircle(x, y + s * 0.72f, s * 0.34f, p);
+        c.drawLine(x, y - s * 0.45f, x, y + s * 0.55f, p);
         p.setStyle(Paint.Style.FILL);
         p.setStrokeCap(Paint.Cap.BUTT);
     }
