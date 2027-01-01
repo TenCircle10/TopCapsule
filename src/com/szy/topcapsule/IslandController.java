@@ -24,6 +24,8 @@ public class IslandController {
     public static final int ST_BATTERY_ALERT = 10;
     /** 蓝牙设备电量卡（点胶囊旁的黑色小球展开） */
     public static final int ST_BT = 11;
+    /** 隐私指示卡（相机/麦克风使用中，点圆点展开） */
+    public static final int ST_PRIVACY = 12;
     /** 第二路活动（右侧小圆球）：通知 / 计时 / 电量温度 */
     public volatile int secondaryState = ST_NONE;
     /** 悬浮层当前是否处于展开卡状态（快捷面板/电量卡等）：展开期间后台不得抢切状态 */
@@ -120,6 +122,12 @@ public class IslandController {
     public volatile String notifApp = null;
     public volatile PendingIntent notifIntent = null;
     public volatile Notification.Action[] notifActions = null;
+    /** 焦点通知（miui.focus.param）解析出的进度 0~100；-1 无 */
+    public volatile int notifPercent = -1;
+    /** 带输入框的动作索引（快捷回复）；-1 不可回复 */
+    public volatile int notifReplyAction = -1;
+    /** 当前活跃（会弹胶囊的）通知数量：空闲小组件「未读数」用 */
+    public volatile int unreadNotif = 0;
     public volatile int notifAccent = 0xFF0A84FF;
     /** 当前通知来自哪个包、何时到达（用于优先级与收起态回显） */
     public volatile String notifPkg = null;

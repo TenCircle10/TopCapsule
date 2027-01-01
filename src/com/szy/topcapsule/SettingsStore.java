@@ -92,6 +92,28 @@ public class SettingsStore {
     public boolean idleVisible()       { return alwaysOn(); }
     /** 空闲胶囊与快捷面板用「底层封面」作背景 */
     public boolean idleCover()         { return sp.getBoolean("idle_cover", true); }
+
+    // ---------- 空闲小组件轮播 ----------
+    public boolean idleShowUnread()  { return sp.getBoolean("idle_show_unread", false); }
+    public boolean idleShowAlarm()   { return sp.getBoolean("idle_show_alarm", false); }
+    public boolean idleShowBattery() { return sp.getBoolean("idle_show_battery", false); }
+    public boolean idleShowNet()     { return sp.getBoolean("idle_show_net", false); }
+    /** 空闲显隐时段（支持跨零点）；关闭时段时始终显示 */
+    public boolean idleWindowEnabled() { return sp.getBoolean("idle_window", false); }
+    public int idleStartMin() { return sp.getInt("idle_start", 8 * 60); }
+    public int idleEndMin()   { return sp.getInt("idle_end", 23 * 60); }
+    public void setIdleWindow(int s, int e) { sp.edit().putInt("idle_start", s).putInt("idle_end", e).apply(); }
+    public boolean idleInWindow() {
+        if (!idleWindowEnabled()) return true;
+        Calendar cal = Calendar.getInstance();
+        int now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE);
+        int s = idleStartMin(), e = idleEndMin();
+        if (s == e) return true;
+        if (s < e) return now >= s && now < e;
+        return now >= s || now < e;
+    }
+    /** 隐私指示灯（相机/麦克风圆点） */
+    public boolean privacyDots()       { return sp.getBoolean("privacy_dots", true); }
     public boolean hapticsEnabled()    { return sp.getBoolean("haptics", true); }
     /** 动效风格：0 舒缓  1 标准  2 利落（统一缩放展开/收起弹簧速度与回弹） */
     public int motionStyle() {
@@ -162,8 +184,29 @@ public class SettingsStore {
     public void setLyricsLines(int v) { sp.edit().putInt("lyrics_lines", v).apply(); }
     /** 歌词字号 0.8~1.4 */
     public float lyricsFontScale()     { return clamp(sp.getFloat("lyrics_font_scale", 1f), 0.8f, 1.4f); }
-    /** 歌曲字号 0.8~1.5（歌名 / 歌手 / 窄条歌名歌词） */
-    public float songFontScale()       { return clamp(sp.getFloat("song_font_scale", 1f), 0.8f, 1.5f); }
+    // ---------- 细粒度字号（sp 绝对值；0 值 = 用默认） ----------
+    /** 展开卡歌名 */
+    public float songTitleSp()   { return orDef("song_title_sp", 15f); }
+    /** 展开卡歌手 */
+    public float songArtistSp()  { return orDef("song_artist_sp", 10.5f); }
+    /** 歌词单句 / 多行当前列 */
+    public float lyricLineSp()   { return orDef("lyric_line_sp", 14f); }
+    /** 译文 */
+    public float lyricTransSp()  { return orDef("lyric_trans_sp", 12f); }
+    /** 窄条歌名 */
+    public float miniTitleSp()   { return orDef("mini_title_sp", 13f); }
+    /** 窄条歌词 */
+    public float miniLyricSp()   { return orDef("mini_lyric_sp", 13f); }
+    /** 空闲时钟 */
+    public float idleClockSp()   { return orDef("idle_clock_sp", 12.5f); }
+    /** 通知标题 / 正文 */
+    public float notifTitleSp()  { return orDef("notif_title_sp", 15f); }
+    public float notifTextSp()   { return orDef("notif_text_sp", 12.5f); }
+
+    private float orDef(String k, float def) {
+        float v = sp.getFloat(k, 0f);
+        return v > 0f ? v : def;
+    }
 
     /** 空闲胶囊显示时钟 / 日期 */
     public boolean clockEnabled()      { return sp.getBoolean("clock", true); }
@@ -327,6 +370,31 @@ public class SettingsStore {
         return notifPriority().indexOf(pkg);
     }
 
+    /** 本地通知历史（最近 50 条，仅本机存储）；供设置页搜索查看 */
+    public void recordNotifHistory(String pkg, String label, String title, String text) {
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(sp.getString("notif_history", "[]"));
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("pkg", pkg);
+            o.put("label", label);
+            o.put("title", title);
+            o.put("text", text);
+            o.put("at", System.currentTimeMillis());
+            org.json.JSONArray next = new org.json.JSONArray();
+            next.put(o);
+            for (int i = 0; i < arr.length() && i < 49; i++) next.put(arr.get(i));
+            sp.edit().putString("notif_history", next.toString()).apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public org.json.JSONArray notifHistory() {
+        try {
+            return new org.json.JSONArray(sp.getString("notif_history", "[]"));
+        } catch (Throwable t) {
+            return new org.json.JSONArray();
+        }
+    }
+
     /** 记录曾经弹出过通知的应用，供设置页展示 */
     public void recordNotifApp(String pkg, String label) {
         try {
@@ -408,13 +476,22 @@ public class SettingsStore {
     }
 
     public boolean getBoolean(String k, boolean def) { return sp.getBoolean(k, def); }
+    public float getFloat(String k, float def) { return sp.getFloat(k, def); }
     public void put(String k, boolean v) { sp.edit().putBoolean(k, v).apply(); }
     public void put(String k, float v)   { sp.edit().putFloat(k, v).apply(); }
     public void put(String k, int v)     { sp.edit().putInt(k, v).apply(); }
 
     /** 安全模式：短时间内连续崩溃后暂停胶囊绘制，避免服务反复崩溃 */
     public boolean safeMode() { return sp.getBoolean("safe_mode", false); }
-    public void setSafeMode(boolean on) { sp.edit().putBoolean("safe_mode", on).apply(); }
+    public void setSafeMode(boolean on) {
+        sp.edit().putBoolean("safe_mode", on)
+                .putLong("safe_mode_at", on ? System.currentTimeMillis() : 0L).apply();
+    }
+    /** 熔断进入时间：超过 12 小时自动解除（参考 One UI 灵动岛模块的 CrashGuard 过期策略） */
+    public long safeModeAt() { return sp.getLong("safe_mode_at", 0L); }
+    /** 记录熔断时的系统指纹 + 应用版本：变化即重置崩溃计数（系统或应用升级后重新观察） */
+    public String guardFingerprint() { return sp.getString("guard_fp", ""); }
+    public void setGuardFingerprint(String fp) { sp.edit().putString("guard_fp", fp == null ? "" : fp).apply(); }
 
     // ---------- 语言 ----------
     public static final int LANG_SYSTEM = 0, LANG_ZH = 1, LANG_EN = 2;

@@ -55,14 +55,15 @@ import java.util.Map;
  */
 public class MainActivity extends Activity {
 
-    private static final int CANVAS = 0xFFF2F2F7;
-    private static final int CARD = 0xFFFFFFFF;
-    private static final int LABEL = 0xFF111114;
-    private static final int SECONDARY = 0xFF8A8A8E;
-    private static final int SEPARATOR = 0xFFE6E6EA;
+    private static int CANVAS = 0xFFF2F2F7;
+    private static int CARD = 0xFFFFFFFF;
+    private static int LABEL = 0xFF111114;
+    private static int SECONDARY = 0xFF8A8A8E;
+    private static int SEPARATOR = 0xFFE6E6EA;
     private static final int BLUE = 0xFF007AFF;
     private static final int GREEN = 0xFF34C759;
-    private static final int FIELD = 0xFFF4F4F7;
+    private static int FIELD = 0xFFF4F4F7;
+    private static int MEDIATXT = 0xFF3C3C43;
 
     private static final int[] ACCENTS = {
             0xFF0A84FF, 0xFF30D158, 0xFFFF9F0A, 0xFFFF375F, 0xFFBF5AF2, 0xFF64D2FF
@@ -130,9 +131,16 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         st = new SettingsStore(this);
+        applyPalette();
         try {
             build();
             checkGuide();
+            // 页面跳转（recreate）后内容淡入，消除硬切闪变
+            View nav = findViewById(android.R.id.content);
+            if (nav != null) {
+                nav.setAlpha(0f);
+                nav.animate().alpha(1f).setDuration(150).start();
+            }
         } catch (Throwable t) {
             IslandApp.save(this, t);
             TextView tv = new TextView(this);
@@ -146,6 +154,30 @@ public class MainActivity extends Activity {
     // ================= 基础 =================
 
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+
+    /** 设置页调色板：跟随胶囊生效主题（夜间/系统深色/OLED），可关闭跟随 */
+    private void applyPalette() {
+        int t = st.applyAutoDark(st.theme());
+        boolean follow = st.getBoolean("app_follow_theme", true);
+        if (follow && t != SettingsStore.THEME_LIGHT) {
+            boolean oled = t == SettingsStore.THEME_OLED;
+            CANVAS = oled ? 0xFF000000 : 0xFF0E0F13;
+            CARD = oled ? 0xFF0A0A0C : 0xFF17181D;
+            LABEL = 0xFFF2F3F7;
+            SECONDARY = 0xFF9A9AA2;
+            SEPARATOR = oled ? 0xFF1A1B20 : 0xFF2A2B31;
+            FIELD = oled ? 0xFF111216 : 0xFF1F2026;
+            MEDIATXT = 0xFFE8E9EE;
+        } else {
+            CANVAS = 0xFFF2F2F7;
+            CARD = 0xFFFFFFFF;
+            LABEL = 0xFF111114;
+            SECONDARY = 0xFF8A8A8E;
+            SEPARATOR = 0xFFE6E6EA;
+            FIELD = 0xFFF4F4F7;
+            MEDIATXT = 0xFF3C3C43;
+        }
+    }
 
     private GradientDrawable round(int color, float radiusDp) {
         GradientDrawable d = new GradientDrawable();
@@ -262,6 +294,53 @@ public class MainActivity extends Activity {
         return st.offsetX();
     }
 
+    /** 细粒度字号滑块：0.5sp 步进，绝对值显示（如 14.5sp），存 sp 浮点 */
+    private void addSpSliderRow(LinearLayout card, String title, final String key,
+                                final float defSp, final float min, final float max) {
+        sep(card);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(dp(16), dp(12), dp(16), dp(4));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = text(title, 15f, LABEL, false);
+        t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        head.addView(t);
+        final TextView val = text("", 13.5f, SECONDARY, false);
+        head.addView(val);
+        wrap.addView(head);
+
+        MiuiSlider sb = new MiuiSlider(this);
+        sb.setRange(min, max);
+        sb.setStep(0.5f);
+        sb.setColors(BLUE, isDark() ? 0x33FFFFFF : 0x1F000000, BLUE, 0xFFFFFFFF);
+
+        float cur = st.getFloat(key, defSp);
+        if (cur <= 0f) cur = defSp;
+        cur = Math.max(min, Math.min(max, cur));
+        sb.setValue(cur);
+        val.setText(fmtSp(cur));
+
+        sb.setOnChange(new MiuiSlider.OnChange() {
+            @Override public void onChanged(float v) {
+                val.setText(fmtSp(v));
+                st.put(key, v);
+                IslandController.get().notifyChanged();
+            }
+        });
+        wrap.addView(sb, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
+        card.addView(wrap);
+    }
+
+    private String fmtSp(float v) {
+        return (Math.round(v * 2f) % 2 == 0
+                ? String.valueOf(Math.round(v))
+                : String.valueOf(v)) + "sp";
+    }
+
     private void addSliderRow(LinearLayout card, String title, final String key,
                               final int min, final int max, final String unit) {
         sep(card);
@@ -279,32 +358,33 @@ public class MainActivity extends Activity {
         head.addView(val);
         wrap.addView(head);
 
-        SeekBar sb = new SeekBar(this);
-        sb.setMax(max - min);
-        sb.setProgressTintList(ColorStateList.valueOf(BLUE));
-        sb.setThumbTintList(ColorStateList.valueOf(BLUE));
-        sb.setPadding(dp(2), dp(6), dp(2), dp(2));
+        MiuiSlider sb = new MiuiSlider(this);
+        sb.setRange(min, max);
+        sb.setUnit(unit);
+        sb.setColors(BLUE, isDark() ? 0x33FFFFFF : 0x1F000000, BLUE, 0xFFFFFFFF);
 
         float cur = Math.max(min, Math.min(max, sliderValue(st, key)));
-        sb.setProgress(Math.round(cur) - min);
+        sb.setValue(cur);
         val.setText(Math.round(cur) + unit);
 
-        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar s, int prog, boolean fromUser) {
-                float v = min + prog;
+        sb.setOnChange(new MiuiSlider.OnChange() {
+            @Override public void onChanged(float v) {
                 val.setText(Math.round(v) + unit);
-                if (!fromUser) return;
                 if (isPercentKey(key)) st.put(key, v / 100f);
                 else st.put(key, v);
                 if (preview != null) preview.refresh();
                 IslandController.get().notifyChanged();
                 IslandAccessibilityService.refreshPosition();
             }
-            @Override public void onStartTrackingTouch(SeekBar s) {}
-            @Override public void onStopTrackingTouch(SeekBar s) {}
         });
-        wrap.addView(sb);
+        wrap.addView(sb, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
         card.addView(wrap);
+    }
+
+    private boolean isDark() {
+        return st.getBoolean("app_follow_theme", true)
+                && st.applyAutoDark(st.theme()) != SettingsStore.THEME_LIGHT;
     }
 
     private View iosSwitch(final String key, boolean def) {
@@ -484,6 +564,8 @@ public class MainActivity extends Activity {
                     }
                     requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_PERM);
                 }});
+        addRow(perm, "隐私指示灯", "麦克风 / 相机被使用时在胶囊旁显示圆点，点击查看应用",
+                iosSwitch("privacy_dots", true), null);
         addRow(perm, "修改系统设置", "快捷面板亮度调节需要它（不会改动其他系统设置）",
                 writeChip, new View.OnClickListener() { @Override public void onClick(View v) {
                     try {
@@ -620,6 +702,26 @@ public class MainActivity extends Activity {
                 iosSwitch("clock_seconds", false), null);
         addRow(look, "12 小时制", "关闭时使用 24 小时制",
                 iosSwitch("clock_12h", false), null);
+        addSpSliderRow(look, "空闲时钟字号", "idle_clock_sp", 12.5f, 8f, 18f);
+        // 空闲小组件轮播
+        addRow(look, "空闲小组件：未读数", "轮播显示当前会弹胶囊的通知数量",
+                iosSwitch("idle_show_unread", false), null);
+        addRow(look, "空闲小组件：下一闹钟", "轮播显示下一个闹钟时间",
+                iosSwitch("idle_show_alarm", false), null);
+        addRow(look, "空闲小组件：电池", "轮播显示当前电量",
+                iosSwitch("idle_show_battery", false), null);
+        addRow(look, "空闲小组件：网速", "轮播显示本机上下行速率（每秒采样）",
+                iosSwitch("idle_show_net", false), null);
+        addRow(look, "空闲显隐时段", "只在设定时段显示空闲胶囊（支持跨零点）",
+                iosSwitch("idle_window", false), null);
+        addRow(look, "时段开始", "从这个时间起显示",
+                valueText(fmtMin(st.idleStartMin())), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickTime("idle", true); }
+                });
+        addRow(look, "时段结束", "到这个时间隐藏空闲胶囊",
+                valueText(fmtMin(st.idleEndMin())), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickTime("idle", false); }
+                });
         addRow(look, "展开背景", "仅影响展开后的卡片，收起态仍用主题胶囊底",
                 valueText(panelBgName()), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickPanelBg(); }
@@ -633,6 +735,8 @@ public class MainActivity extends Activity {
         // ---------- 黑夜模式 ----------
         addRow(look, "跟随系统深浅色", "系统切深色时自动用深色主题（手动 OLED 优先）",
                 iosSwitch("theme_follow_system", false), null);
+        addRow(look, "设置页跟随主题", "设置页本身也跟随深色 / OLED 调色板",
+                iosSwitch("app_follow_theme", true), null);
         addRow(look, "夜间定时深色", "设定时段内自动切换深色主题",
                 iosSwitch("night_mode", false), null);
         addRow(look, "夜间开始", "每天从这个时间起切深色",
@@ -874,6 +978,8 @@ public class MainActivity extends Activity {
                 chevron(), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickNotifPriority(); }
                 });
+        addSpSliderRow(notifCard, "通知标题字号", "notif_title_sp", 15f, 8f, 24f);
+        addSpSliderRow(notifCard, "通知正文字号", "notif_text_sp", 12.5f, 7f, 18f);
         addRow(notifCard, "免打扰时段", "时段内普通通知不再弹出胶囊提醒",
                 iosSwitch("dnd_enabled", false), null);
         addRow(notifCard, "开始时间", "每天从这个时间起静默",
@@ -977,8 +1083,14 @@ public class MainActivity extends Activity {
                                 .show();
                     }
                 });
-        addSliderRow(musicCard, "歌曲字号", "song_font_scale", 80, 150, "%");
-        addSliderRow(musicCard, "歌词字号", "lyrics_font_scale", 80, 140, "%");
+        // 字号：全部为 sp 绝对值，0.5sp 步进，逐一可调
+        header(musicCard, "字号（sp 绝对值）");
+        addSpSliderRow(musicCard, "歌名", "song_title_sp", 15f, 8f, 24f);
+        addSpSliderRow(musicCard, "歌手", "song_artist_sp", 10.5f, 7f, 18f);
+        addSpSliderRow(musicCard, "歌词", "lyric_line_sp", 14f, 8f, 24f);
+        addSpSliderRow(musicCard, "译文", "lyric_trans_sp", 12f, 7f, 18f);
+        addSpSliderRow(musicCard, "窄条歌名", "mini_title_sp", 13f, 8f, 20f);
+        addSpSliderRow(musicCard, "窄条歌词", "mini_lyric_sp", 13f, 8f, 20f);
         addRow(musicCard, "模拟播放（带封面与歌词）", "无需播放器，立即查看完整音乐胶囊",
                 chevron(), new View.OnClickListener() { @Override public void onClick(View v) {
                     if (!ensureService()) return;
@@ -1924,8 +2036,10 @@ public class MainActivity extends Activity {
     /** 时间选择：scope = "dnd" 免打扰时段 / "night" 夜间深色时段 */
     private void pickTime(final String scope, final boolean start) {
         boolean dnd = "dnd".equals(scope);
+        boolean night = "night".equals(scope);
         int cur = dnd ? (start ? st.dndStartMin() : st.dndEndMin())
-                : (start ? st.nightStartMin() : st.nightEndMin());
+                : night ? (start ? st.nightStartMin() : st.nightEndMin())
+                : (start ? st.idleStartMin() : st.idleEndMin());
         TimePickerDialog dlg = new TimePickerDialog(this,
                 new TimePickerDialog.OnTimeSetListener() {
                     @Override public void onTimeSet(TimePicker view, int hourOfDay, int minute) {
@@ -1933,9 +2047,12 @@ public class MainActivity extends Activity {
                         if (dnd) {
                             if (start) st.setDnd(v, st.dndEndMin());
                             else st.setDnd(st.dndStartMin(), v);
-                        } else {
+                        } else if ("night".equals(scope)) {
                             if (start) st.setNightWindow(v, st.nightEndMin());
                             else st.setNightWindow(st.nightStartMin(), v);
+                        } else {
+                            if (start) st.setIdleWindow(v, st.idleEndMin());
+                            else st.setIdleWindow(st.idleStartMin(), v);
                         }
                         recreate();
                     }
@@ -2143,10 +2260,10 @@ public class MainActivity extends Activity {
             if (c.trackTitle != null) {
                 String s = c.trackTitle + (c.trackArtist == null ? "" : " — " + c.trackArtist);
                 mediaLine.setText(s);
-                mediaLine.setTextColor(0xFF3C3C43);
+                mediaLine.setTextColor(MEDIATXT);
             } else if (c.demoMode) {
                 mediaLine.setText(Loc.t(this, "演示模式播放中"));
-                mediaLine.setTextColor(0xFF3C3C43);
+                mediaLine.setTextColor(MEDIATXT);
             } else {
                 mediaLine.setText(Loc.t(this, nls ? "未检测到播放器，可点此重试" : "需开启通知使用权"));
                 mediaLine.setTextColor(SECONDARY);

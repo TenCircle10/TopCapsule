@@ -2,6 +2,7 @@ package com.szy.topcapsule;
 
 import android.app.Application;
 import android.content.Context;
+import android.os.Build;
 import android.content.SharedPreferences;
 
 import java.io.PrintWriter;
@@ -32,10 +33,21 @@ public class IslandApp extends Application {
         try { Lyrics.attach(this); } catch (Throwable ignored) {}
     }
 
-    /** 启动时清理过期的崩溃时间戳 */
+    /** 启动时清理过期的崩溃时间戳；系统/应用升级重置计数，熔断 12 小时自动解除 */
     private static void pruneCrashGuard(Context c) {
         SharedPreferences sp = c.getSharedPreferences(PREF, Context.MODE_PRIVATE);
         long now = System.currentTimeMillis();
+        SettingsStore st = new SettingsStore(c);
+        String fp = Build.FINGERPRINT + "|" + appVersion(c);
+        if (!fp.equals(st.guardFingerprint())) {
+            st.setGuardFingerprint(fp);
+            sp.edit().putString("crash_times", "").apply();
+            if (st.safeMode()) st.setSafeMode(false);
+            return;
+        }
+        if (st.safeMode() && st.safeModeAt() > 0 && now - st.safeModeAt() > 12 * 3600_000L) {
+            st.setSafeMode(false);   // 长时间熔断后自动给一次重试机会
+        }
         StringBuilder sb = new StringBuilder();
         int recent = 0;
         for (String part : sp.getString("crash_times", "").split(",")) {
@@ -46,7 +58,15 @@ public class IslandApp extends Application {
             } catch (NumberFormatException ignored) {}
         }
         sp.edit().putString("crash_times", sb.toString()).apply();
-        if (recent >= 3) new SettingsStore(c).setSafeMode(true);
+        if (recent >= 3) st.setSafeMode(true);
+    }
+
+    private static String appVersion(Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "?";
+        }
     }
 
     /** 记录本次崩溃；10 分钟内连续 3 次即进入安全模式（下次服务连接时不再绘制悬浮层） */

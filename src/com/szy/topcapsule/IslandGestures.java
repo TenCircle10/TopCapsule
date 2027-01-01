@@ -38,6 +38,7 @@ final class IslandGestures {
     // ---- 点击目标 ----
     boolean dotTap = false;      // 双岛小球
     boolean btTap = false;       // 蓝牙电量小球
+    boolean privTap = false;     // 隐私指示点
     boolean pressedAny = false;  // 展开卡按钮
     /** 展开卡按钮按下索引；-1 无 */
     int pressedIdx = -1;
@@ -51,6 +52,7 @@ final class IslandGestures {
         downY = y;
         dotTap = false;
         btTap = false;
+        privTap = false;
         pressedAny = false;
     }
 

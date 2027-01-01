@@ -52,12 +52,23 @@ public class IslandAccessibilityService extends AccessibilityService implements 
     protected void onServiceConnected() {
         super.onServiceConnected();
         try { BtDevices.start(this); } catch (Throwable ignored) {}
+        try { PrivacyMonitor.start(this); } catch (Throwable ignored) {}
         sInstance = this;
         try { IslandKeepAliveService.start(this); } catch (Throwable ignored) {}
         try {
             st = new SettingsStore(this);
             IslandActions.init(this);
             Diag.log("a11y", "onServiceConnected sdk=" + Build.VERSION.SDK_INT);
+            // 声明为无障碍工具（Android 12+）：系统「高级保护模式」只保留无障碍工具类应用的服务权限
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    android.accessibilityservice.AccessibilityServiceInfo si = getServiceInfo();
+                    if (si != null) {
+                        si.getClass().getField("isAccessibilityTool").setBoolean(si, true);
+                        setServiceInfo(si);
+                    }
+                } catch (Throwable ignored) {}
+            }
             // 连续崩溃保护：进入安全模式后只保持连接、不绘制任何悬浮层
             if (st.safeMode()) {
                 Log.w(TAG, "safe mode: overlay disabled until user recovers");

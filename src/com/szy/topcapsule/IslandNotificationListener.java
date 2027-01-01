@@ -2,6 +2,8 @@ package com.szy.topcapsule;
 
 import android.app.Notification;
 import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -53,6 +55,66 @@ public class IslandNotificationListener extends NotificationListenerService {
     }
 
     /** 等待展示的普通通知：高优先级名单插队，名单外按到达时间先后 */
+    /** 快捷回复载荷：ReplyActivity 用（不进 Intent，避免序列化 PendingIntent） */
+    public static final class NotificationLite {
+        public final Notification.Action action;
+        /** RemoteInput[]：部分平台 jar 缺该类符号，统一以 Object[] + 反射操作 */
+        public final Object[] remoteInputs;
+        public final String remoteKey;
+        public final String appLabel;
+        public final String title;
+        NotificationLite(Notification.Action action, Object[] ri, String key,
+                          String appLabel, String title) {
+            this.action = action; this.remoteInputs = ri; this.remoteKey = key;
+            this.appLabel = appLabel; this.title = title;
+        }
+    }
+
+    private static volatile NotificationLite replyPayload = null;
+
+    public static NotificationLite takeReply() {
+        NotificationLite p = replyPayload;
+        replyPayload = null;
+        return p;
+    }
+
+    public static void launchReply(Context c) {
+        try {
+            IslandController ctl = IslandController.get();
+            int idx = ctl.notifReplyAction;
+            if (idx < 0 || ctl.notifActions == null || idx >= ctl.notifActions.length) return;
+            Notification.Action act = ctl.notifActions[idx];
+            Object[] ri = remoteInputsOf(act);
+            if (ri == null || ri.length == 0) return;
+            replyPayload = new NotificationLite(act, ri, remoteKeyOf(ri[0]),
+                    ctl.notifApp, ctl.notifTitle == null ? "" : ctl.notifTitle.toString());
+            Intent i = new Intent(c, ReplyActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            c.startActivity(i);
+        } catch (Throwable ignored) {}
+    }
+
+    /** 统计当前活跃（且允许上岛）的通知数，供空闲小组件「未读数」 */
+    private void updateUnread() {
+        try {
+            SettingsStore st = new SettingsStore(this);
+            int n = 0;
+            StatusBarNotification[] act = getActiveNotifications();
+            if (act == null) { IslandController.get().unreadNotif = 0; return; }
+            for (StatusBarNotification s : act) {
+                String pkg = s.getPackageName();
+                if (pkg == null || pkg.equals(getPackageName()) || pkg.equals("com.android.systemui")
+                        || pkg.equals("android")) continue;
+                if (!st.notifEnabled() || st.inDndWindow() || !st.notifAllowed(pkg)) continue;
+                Notification nn = s.getNotification();
+                if ((nn.flags & Notification.FLAG_ONGOING_EVENT) != 0) continue;
+                if ((nn.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+                n++;
+            }
+            IslandController.get().unreadNotif = n;
+        } catch (Throwable ignored) {}
+    }
+
     private static final class PendingNotif {
         long at;
         String pkg, appLabel;
@@ -62,6 +124,75 @@ public class IslandNotificationListener extends NotificationListenerService {
         PendingIntent intent;
         Notification.Action[] actions;
         int accent;
+        /** 小米超级岛焦点通知解析出的进度 0~100；-1 表示无 */
+        int percent = -1;
+        /** 带输入框（RemoteInput）的动作索引；-1 表示不可回复 */
+        int replyAction = -1;
+    }
+
+    /**
+     * 小米超级岛把官方卡片参数写进通知 extras 的 miui.focus.param（JSON）。
+     * NotificationListener 无需 root 即可读取：这里宽容解析出标题/正文/进度，
+     * 完整样例会写进诊断日志，便于后续按真实模板扩展渲染。
+     */
+    private static void applyFocusParam(PendingNotif p, Notification n) {
+        try {
+            if (n.extras == null) return;
+            String raw = n.extras.getString("miui.focus.param");
+            if (raw == null || raw.isEmpty()) return;
+            org.json.JSONObject o = new org.json.JSONObject(raw);
+            java.util.ArrayDeque<org.json.JSONObject> q = new java.util.ArrayDeque<>();
+            q.add(o);
+            while (!q.isEmpty()) {
+                org.json.JSONObject cur = q.poll();
+                java.util.Iterator<String> it = cur.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    Object v = cur.opt(k);
+                    if (v instanceof org.json.JSONObject) { q.add((org.json.JSONObject) v); continue; }
+                    String lk = k.toLowerCase(java.util.Locale.ROOT);
+                    if ("percent".equals(lk) || "progress".equals(lk)) {
+                        int pc = cur.optInt(k, -1);
+                        if (pc >= 0 && pc <= 100) p.percent = pc;
+                    }
+                }
+            }
+            Diag.log("focus", "pkg=" + p.pkg + " param=" + raw, null);
+        } catch (Throwable ignored) {}
+    }
+
+    /** 找出第一个带输入框（RemoteInput）的动作，用于快捷回复 */
+    private static int findReplyAction(Notification n) {
+        try {
+            if (n.actions == null) return -1;
+            for (int i = 0; i < n.actions.length; i++) {
+                if (n.actions[i] != null) {
+                    Object[] ri = remoteInputsOf(n.actions[i]);
+                    if (ri != null && ri.length > 0) return i;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+
+    // ---- RemoteInput 反射桥：编译期不依赖该类符号 ----
+    static Object[] remoteInputsOf(Notification.Action act) {
+        try {
+            Object r = act.getClass().getMethod("getRemoteInputs").invoke(act);
+            Object[] arr = (Object[]) java.lang.reflect.Array.get(r, 0) != null
+                    ? (Object[]) r : null;
+            return (Object[]) r;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    static String remoteKeyOf(Object remoteInput) {
+        try {
+            return (String) remoteInput.getClass().getMethod("getKey").invoke(remoteInput);
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
     private final Handler nh = new Handler(Looper.getMainLooper());
@@ -107,7 +238,6 @@ public class IslandNotificationListener extends NotificationListenerService {
 
     private void present(PendingNotif p, SettingsStore st) {
         IslandController ctl = IslandController.get();
-        ctl.notifActions = p.actions;
         ctl.notifTitle = p.title;
         ctl.notifText = p.text == null ? "" : p.text;
         ctl.notifIcon = p.icon;
@@ -115,9 +245,15 @@ public class IslandNotificationListener extends NotificationListenerService {
         ctl.notifIntent = p.intent;
         ctl.notifApp = p.appLabel;
         ctl.notifAccent = p.accent;
+        ctl.notifPercent = p.percent;
+        ctl.notifReplyAction = p.replyAction;
+        ctl.notifActions = p.actions;
         ctl.notifPkg = p.pkg;
         ctl.notifAt = System.currentTimeMillis();
         try { st.recordNotifApp(p.pkg, p.appLabel); } catch (Throwable ignored) {}
+        try { st.recordNotifHistory(p.pkg, p.appLabel,
+                p.title == null ? "" : p.title.toString(),
+                p.text == null ? "" : p.text.toString()); } catch (Throwable ignored) {}
         nh.removeCallbacks(drainRun);
         if (st.notifPriorityRank(p.pkg) >= 0) {
             // 重要应用：无胶囊时自动跳出 + 左右抖动一下
@@ -128,6 +264,7 @@ public class IslandNotificationListener extends NotificationListenerService {
         }
         IslandActions.showTransient(IslandController.ST_NOTIF, 6000);
         nh.postDelayed(drainRun, 6100L);
+        updateUnread();
     }
 
     private void enqueue(PendingNotif p) {
@@ -208,6 +345,8 @@ public class IslandNotificationListener extends NotificationListenerService {
         p.largeIcon = pickIcon(n, pkg);
         p.intent = n.contentIntent;
         p.accent = n.color != 0 ? (n.color | 0xFF000000) : 0xFF0A84FF;
+        applyFocusParam(p, n);
+        p.replyAction = findReplyAction(n);
         if (n.actions != null && n.actions.length > 0) {
             int c = Math.min(3, n.actions.length);
             Notification.Action[] acts = new Notification.Action[c];
@@ -295,6 +434,7 @@ public class IslandNotificationListener extends NotificationListenerService {
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification sbn) {
+        try { updateUnread(); } catch (Throwable ignored) {}
         if (sbn == null || !TOMATO_PKG.equals(sbn.getPackageName())) return;
         IslandController ctl = IslandController.get();
         ctl.tomatoRunning = false;

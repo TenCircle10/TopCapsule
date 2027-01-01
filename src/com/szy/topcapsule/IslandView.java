@@ -187,6 +187,11 @@ public class IslandView extends View implements IslandController.Host {
     private final RectF seekBar = new RectF();
     private final RectF hpArc = new RectF();
     private android.graphics.drawable.Drawable icHeadphones, icPencil, icBluetooth;
+    private long netStamp = 0L, netLastRx = -1L, netLastTx = -1L;
+    private long netRxBps = 0L, netTxBps = 0L;
+    private int lastMinute = -1;
+    private float privDotCx = 0f, privDotCy = 0f, privDotD = 0f;
+    private boolean privDotVisible = false;
     private String audioRouteName = null;
     private long audioRouteAt = 0L;
     private final RectF seekHit = new RectF();
@@ -366,6 +371,16 @@ public class IslandView extends View implements IslandController.Host {
     private final Runnable staticRefresh = new Runnable() {
         @Override public void run() {
             if (!idleClockShowing()) return;
+            sampleNet();
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            int minute = cal.get(java.util.Calendar.HOUR_OF_DAY) * 60 + cal.get(java.util.Calendar.MINUTE);
+            if (minute != lastMinute) {
+                lastMinute = minute;
+                // 整点/分变化小跳一下（HyperOS 时钟的整点小跳）
+                eng.bumpS.jumpTo(0.94f);
+                eng.bumpS.retarget(1f, dp(60));
+                startLoop();
+            }
             invalidate();
             int s = ctl.state;
             if (s == IslandController.ST_TIMER && !ctl.timerPaused) ui.postDelayed(this, 500);
@@ -379,7 +394,10 @@ public class IslandView extends View implements IslandController.Host {
     /** 空闲时钟下一次刷新延迟：显示秒时对齐到下一秒，否则对齐到下一分钟 */
     private long nextClockDelay() {
         long now = System.currentTimeMillis();
-        if (st.clockSeconds()) return 1000L - (now % 1000L) + 30L;
+        boolean fast = st.clockSeconds() || st.idleShowNet()
+                || ((ctl.unreadNotif > 0 && st.idleShowUnread()) || st.idleShowAlarm()
+                        || st.idleShowBattery());
+        if (fast) return 1000L - (now % 1000L) + 30L;
         return 60000L - (now % 60000L) + 80L;
     }
 
@@ -490,7 +508,7 @@ public class IslandView extends View implements IslandController.Host {
                 ? Math.max(whost.getCutoutWidth() + dp(20), dp(140) * ds)
                 : dp(132) * ds;
         if (ctl.state == IslandController.ST_NONE && st.clockEnabled()) {
-            base = Math.max(base, fitWidth(clockLabel(), 12.5f, 20, 86, 260) * ds);
+            base = Math.max(base, fitWidth(clockLabel(), st.idleClockSp(), 20, 86, 260) * ds);
         }
         float w = Math.max(base * st.widthScale() * hs, dp(72) * hs);
         return Math.min(w, Math.max(dp(72), sw - dp(12)));
@@ -502,8 +520,63 @@ public class IslandView extends View implements IslandController.Host {
         return Math.max(dp(30) * hs, Math.min(dp(40) * hs, base * hs));
     }
 
-    /** 空闲胶囊文字：时间（12/24 小时制、可选秒），可选日期与星期（多种日期格式） */
+    /** 每秒采样一次全局上下行速率（TrafficStats，本机流量） */
+    private void sampleNet() {
+        try {
+            long rx = android.net.TrafficStats.getTotalRxBytes();
+            long tx = android.net.TrafficStats.getTotalTxBytes();
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (netLastRx >= 0 && netStamp > 0 && now > netStamp) {
+                float dt = (now - netStamp) / 1000f;
+                netRxBps = Math.max(0L, (long) ((rx - netLastRx) / dt));
+                netTxBps = Math.max(0L, (long) ((tx - netLastTx) / dt));
+            }
+            netLastRx = rx; netLastTx = tx; netStamp = now;
+        } catch (Throwable ignored) {}
+    }
+
+    private String fmtRate(long bps) {
+        if (bps >= 1024 * 1024) return String.format(java.util.Locale.US, "%.1fM", bps / 1048576f);
+        if (bps >= 1024) return String.format(java.util.Locale.US, "%.0fk", bps / 1024f);
+        return String.valueOf(bps);
+    }
+
+    private String netSpeedLabel() {
+        if (netStamp == 0L) sampleNet();
+        if (netStamp == 0L) return null;
+        return "\u2191" + fmtRate(netTxBps) + " \u2193" + fmtRate(netRxBps);
+    }
+
+    /** 空闲胶囊文字：时钟 + 可选小组件（未读/闹钟/电池/网速）按 5 秒轮播 */
     private String clockLabel() {
+        java.util.List<String> items = new java.util.ArrayList<>();
+        items.add(clockBaseLabel());
+        if (ctl.unreadNotif > 0 && st.idleShowUnread())
+            items.add(Loc.fmt(getContext(), "%d 条未读", ctl.unreadNotif));
+        if (st.idleShowAlarm()) {
+            try {
+                android.app.AlarmManager am = (android.app.AlarmManager)
+                        getContext().getSystemService(Context.ALARM_SERVICE);
+                android.app.AlarmManager.AlarmClockInfo ac = am == null ? null : am.getNextAlarmClock();
+                if (ac != null) {
+                    items.add(tr("闹钟") + " " + new java.text.SimpleDateFormat(
+                            st.clock12h() ? "h:mm a" : "HH:mm", Loc.locale(getContext()))
+                            .format(new java.util.Date(ac.getTriggerTime())));
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (st.idleShowBattery() && ctl.batteryLevel >= 0)
+            items.add(tr("电量") + " " + ctl.batteryLevel + "%");
+        if (st.idleShowNet()) {
+            String s = netSpeedLabel();
+            if (s != null) items.add(s);
+        }
+        if (items.size() <= 1) return items.get(0);
+        int idx = (int) ((System.currentTimeMillis() / 5000L) % items.size());
+        return items.get(idx);
+    }
+
+    private String clockBaseLabel() {
         java.util.Date now = new java.util.Date();
         java.util.Locale loc = Loc.locale(getContext());
         String tp = (st.clock12h() ? "h:mm a" : "HH:mm") + (st.clockSeconds() ? ":ss" : "");
@@ -534,32 +607,15 @@ public class IslandView extends View implements IslandController.Host {
         catch (Throwable t) { return true; }
     }
 
-    /** 屏幕宽度（dp）与横竖屏判断：平板/横屏需要等比放宽胶囊，而不是固定手机宽度 */
-    private float screenWdp() {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        return dm.widthPixels / Math.max(1f, dm.density);
-    }
-    private boolean isLandscape() {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        return dm.widthPixels > dm.heightPixels;
-    }
+    /** 屏幕宽度（dp）：布局推导见 IslandLayout（解耦第 4 步），此处仅薄封装 */
+    private float screenWdp() { return IslandLayout.screenWdp(getContext()); }
+    private boolean isLandscape() { return IslandLayout.isLandscape(getContext()); }
     /** 相对 360dp 手机的设备宽度系数，限制在 0.9~1.8，避免平板显得过窄 */
-    private float deviceWidthScale() {
-        return Math.max(0.9f, Math.min(1.8f, screenWdp() / 360f));
-    }
+    private float deviceWidthScale() { return IslandLayout.deviceWidthScale(getContext()); }
     /** 展开卡片基础宽度：竖屏随屏宽增长但封顶，横屏按较短边比例放宽 */
-    private float panelBaseW() {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        float sw = screenWdp();
-        float sh = dm.heightPixels / Math.max(1f, dm.density);
-        // 全部在 dp 空间计算后再转 px
-        float base = isLandscape()
-                ? Math.min(sw * 0.42f, Math.max(420f, sh * 0.72f))
-                : Math.min(sw * 0.86f, 400f);
-        return dp(Math.max(300f, base));
-    }
+    private float panelBaseW() { return dp(IslandLayout.panelBaseW(getContext())); }
     private float scaled(float baseDp) {
-        return Math.max(dp(baseDp) * deviceWidthScale() * st.widthScale(), dp(72));
+        return Math.max(dp(IslandLayout.scaledDp(getContext(), st, baseDp)), dp(72));
     }
 
     private void computeTargets(int s) {
@@ -574,18 +630,10 @@ public class IslandView extends View implements IslandController.Host {
             switch (s) {
                 case IslandController.ST_MUSIC:
                     tw = st.expandedWidthSame() ? tw : Math.min((pb + dp(18)) * ws, maxW - dp(8));
-                    th = dp(st.lyricsLines() == 0 ? 232 : 268); break;
-                case IslandController.ST_TIMER: th = dp(200); break;
-                case IslandController.ST_NOTIF: th = dp(168); break;
-                case IslandController.ST_QUICK: th = dp(168); break;
-                case IslandController.ST_BT: th = dp(210); break;
-                case IslandController.ST_CHARGING: th = dp(182); break;
-                case IslandController.ST_VOLUME: th = dp(168); break;
-                case IslandController.ST_HEADSET:
-                case IslandController.ST_FLASHLIGHT:
-                case IslandController.ST_TIMER_DONE: th = dp(158); break;
-                default: th = dp(150); break;
+                    break;
+                default: break;
             }
+            th = dp(IslandLayout.expandedHeightDp(s, st));
             float maxH = getResources().getDisplayMetrics().heightPixels * 0.58f;
             if (th > maxH) th = maxH;
             tr = Math.min(Math.min(tw, th) * 0.5f, dp(30) * st.radiusScale());
@@ -654,7 +702,7 @@ public class IslandView extends View implements IslandController.Host {
         if (swipeHidden) return false;
         if (ctl.importantUntil > System.currentTimeMillis()) return true;
         if (ctl.state != IslandController.ST_NONE) return true;
-        return st.idleVisible();
+        return st.idleVisible() && st.idleInWindow();
     }
 
     // ================= Host =================
@@ -954,6 +1002,7 @@ public class IslandView extends View implements IslandController.Host {
         if (expanded && s == IslandController.ST_NONE) s = IslandController.ST_QUICK;
         drawOneIsland(canvas, s, overall, curW, pillCx);
         drawBatteryBall(canvas, overall);
+        drawPrivacyDots(canvas, overall);
     }
 
     /**
@@ -990,6 +1039,100 @@ public class IslandView extends View implements IslandController.Host {
             drawSatelliteDot(canvas, cxr, cy, ballD * (1f + 0.18f * mid), accentUi, overall);
         }
         drawBatteryBall(canvas, overall);
+        drawPrivacyDots(canvas, overall);
+    }
+
+    /** 隐私指示灯：麦克风绿点 / 相机橙点，点击展开隐私卡（位置无公开 API，不做伪装） */
+    private void drawPrivacyDots(Canvas c, float overall) {
+        privDotVisible = false;
+        if (expanded || swipeHidden || !st.privacyDots()) return;
+        boolean mic = PrivacyMonitor.micActive();
+        boolean cam = PrivacyMonitor.cameraActive();
+        if (!mic && !cam) return;
+        float d = Math.min(curH, idleH()) * 0.30f;
+        float cy = pillTop + curH / 2f;
+        float x0 = pillCx - curW / 2f - dp(7) - d / 2f;
+        if (btBallVisible) x0 = btBallCx - btBallD / 2f - dp(7) - d / 2f;
+        if (mic && cam) {
+            drawPrivDot(c, x0, cy - dp(5), d, 0xFF34C759, overall);
+            drawPrivDot(c, x0, cy + dp(5), d, 0xFFFFB300, overall);
+        } else {
+            drawPrivDot(c, x0, cy, d, mic ? 0xFF34C759 : 0xFFFFB300, overall);
+        }
+        privDotCx = x0;
+        privDotCy = cy;
+        privDotD = d * 1.8f;
+        privDotVisible = true;
+    }
+
+    private void drawPrivDot(Canvas c, float cx, float cy, float d, int color, float a) {
+        p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(color);
+        p.setAlpha((int) (245 * a));
+        c.drawCircle(cx, cy, d / 2f, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        p.setColor(0x55FFFFFF);
+        p.setAlpha((int) (200 * a));
+        c.drawCircle(cx, cy, d / 2f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setAlpha(255);
+    }
+
+    /** 隐私卡：说明当前麦克风 / 相机使用状态 */
+    private void drawPrivacyCard(Canvas c, float left, float top, float w, float h, float a) {
+        float pad = dp(18);
+        drawCardBg(c, left, top, w, h, a);
+        drawChevron(c, left + pad + dp(5), top + dp(27), dp(7f), colText, a * 0.7f);
+        text(c, tr("隐私"), left + pad + dp(20), top + dp(27), 9.5f, colText,
+                false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(40));
+        Btn close = mkBtn(left + pad - dp(6), top + dp(12), dp(64), dp(30), "", 0,
+                new Runnable() { public void run() { collapse(); } }, false);
+        close.style = 4;
+        btns.add(close);
+
+        float y = top + dp(62);
+        boolean mic = PrivacyMonitor.micActive();
+        boolean cam = PrivacyMonitor.cameraActive();
+
+        drawPrivDot(c, left + pad + dp(8), y, dp(12), 0xFF34C759, a);
+        text(c, tr("麦克风"), left + pad + dp(26), y, 13f, colText, true, Paint.Align.LEFT, a, w / 2f - dp(30));
+        if (mic) {
+            StringBuilder sb = new StringBuilder();
+            for (String pkg : PrivacyMonitor.micPackages()) {
+                String lbl = pkg;
+                try {
+                    android.content.pm.ApplicationInfo ai = getContext().getPackageManager()
+                            .getApplicationInfo(pkg, 0);
+                    lbl = getContext().getPackageManager().getApplicationLabel(ai).toString();
+                } catch (Throwable ignored) {}
+                if (sb.length() > 0) sb.append("\u3001");
+                sb.append(lbl);
+            }
+            text(c, sb.length() > 0 ? Loc.fmt(getContext(), "使用中：%s", sb.toString()) : tr("使用中"),
+                    left + w / 2f, y, 10.5f, colSub, false, Paint.Align.RIGHT, a, w / 2f - dp(28));
+        } else {
+            text(c, tr("空闲"), left + w / 2f, y, 10.5f, colSub, false, Paint.Align.RIGHT, a, w / 2f - dp(28));
+        }
+
+        y = top + dp(96);
+        drawPrivDot(c, left + pad + dp(8), y, dp(12), 0xFFFFB300, a);
+        text(c, tr("相机"), left + pad + dp(26), y, 13f, colText, true, Paint.Align.LEFT, a, w / 2f - dp(30));
+        text(c, cam ? tr("使用中") : tr("空闲"), left + w / 2f, y, 10.5f, colSub,
+                false, Paint.Align.RIGHT, a, w / 2f - dp(28));
+
+        text(c, tr("位置无公开接口，系统指示灯为准"), left + w / 2f, top + h - dp(20), 9f, colSub,
+                false, Paint.Align.CENTER, a, w - 2 * pad);
+    }
+
+    private void openPrivacy() {
+        eng.beginOpen();
+        IslandActions.cancelTransientRestore();
+        expanded = true;
+        ctl.setState(IslandController.ST_PRIVACY, 0);
+        retargetAll();
+        startLoop();
     }
 
     /** 蓝牙电量小球：有已连接蓝牙设备时出现在胶囊一侧，点击展开蓝牙电量卡 */
@@ -1368,7 +1511,7 @@ public class IslandView extends View implements IslandController.Host {
                 } else if (ctl.playing && ctl.trackTitle != null) {
                     drawMusicMini(c, left, right, cy, a, hs);
                 } else if (st.clockEnabled()) {
-                    text(c, clockLabel(), pillCx, cy, 12.5f * hs, colText, true,
+                    text(c, clockLabel(), pillCx, cy, st.idleClockSp() * hs, colText, true,
                             Paint.Align.CENTER, a, Math.max(dp(20), curW - dp(16)));
                 }
                 break; // 未开启时钟且没有任何内容时：空药丸
@@ -1398,20 +1541,21 @@ public class IslandView extends View implements IslandController.Host {
             } catch (Throwable ignored) {}
         }
         boolean hasLyric = lyric != null && !lyric.isEmpty();
-        float fsp = 13f * hs * st.songFontScale();
-        tx.setTextSize(spx(fsp));
+        float tSp = st.miniTitleSp() * hs;
+        float lSp = st.miniLyricSp() * hs;
+        tx.setTextSize(spx(tSp));
         tx.setTypeface(tfBold);
         CharSequence tOut = TextUtils.ellipsize(title, tx,
                 Math.max(dp(10), maxW * (hasLyric ? 0.42f : 1f)), TextUtils.TruncateAt.END);
-        text(c, tOut, tLeft, cy, fsp, colText, true, Paint.Align.LEFT, a, 0);
+        text(c, tOut, tLeft, cy, tSp, colText, true, Paint.Align.LEFT, a, 0);
         if (hasLyric) {
-            float used = widthOf(tOut, fsp, true);
-            float sepW = widthOf("|", fsp, false);
+            float used = widthOf(tOut, tSp, true);
+            float sepW = widthOf("|", lSp, false);
             float sx = tLeft + used + dp(5);
             float lw2 = tRight - sx;
             if (lw2 > sepW + dp(10)) {
-                text(c, "|", sx, cy, fsp, colSub, false, Paint.Align.LEFT, a * 0.55f, 0);
-                text(c, lyric, sx + sepW + dp(5), cy, fsp, colSub, false,
+                text(c, "|", sx, cy, lSp, colSub, false, Paint.Align.LEFT, a * 0.55f, 0);
+                text(c, lyric, sx + sepW + dp(5), cy, lSp, colSub, false,
                         Paint.Align.LEFT, a * 0.9f, lw2 - sepW - dp(5));
             }
         }
@@ -1673,11 +1817,11 @@ public class IslandView extends View implements IslandController.Host {
                         11f, colSub, false, Paint.Align.LEFT, a, w - 2 * pad - d - dp(12));
 
                 text(c, ctl.notifTitle == null ? "" : ctl.notifTitle, left + pad, top + dp(58),
-                        15f, colText, true, Paint.Align.LEFT, a, w - 2 * pad);
+                        st.notifTitleSp(), colText, true, Paint.Align.LEFT, a, w - 2 * pad);
 
                 TextPaint bp = new TextPaint(tx);
                 bp.setColor(mix(colText, colSub, 0.35f));
-                bp.setTextSize(dp(12.5f));
+                bp.setTextSize(spx(st.notifTextSp()));
                 bp.setTypeface(Typeface.DEFAULT);
                 bp.setTextAlign(Paint.Align.LEFT);
                 bp.setAlpha((int) (255 * a));
@@ -1690,17 +1834,39 @@ public class IslandView extends View implements IslandController.Host {
                 sl.draw(c);
                 c.restore();
 
+                // 小米超级岛焦点通知解析出的进度条
+                if (ctl.notifPercent >= 0) {
+                    float py2 = top + dp(112);
+                    setFill(colTrack, a);
+                    c.drawRoundRect(left + pad, py2, left + w - pad, py2 + dp(3), dp(1.5f), dp(1.5f), p);
+                    p.setShader(null);
+                    p.setColor(accentUi);
+                    p.setAlpha((int) (255 * a));
+                    c.drawRoundRect(left + pad, py2,
+                            left + pad + (w - 2 * pad) * ctl.notifPercent / 100f, py2 + dp(3),
+                            dp(1.5f), dp(1.5f), p);
+                    p.setAlpha(255);
+                    text(c, ctl.notifPercent + "%", left + w - pad, py2 + dp(14), 9.5f, colSub,
+                            false, Paint.Align.RIGHT, a, dp(60));
+                }
+
                 float by = top + h - dp(28);
                 Notification.Action[] acts = ctl.notifActions;
                 int n = acts == null ? 0 : Math.min(3, acts.length);
                 if (n > 0) {
                     float bwid = (w - 2 * pad - dp(8) * (n - 1)) / Math.max(1, n);
                     for (int i = 0; i < n; i++) {
+                        final int ai = i;
                         final Notification.Action act = acts[i];
                         String lbl = act.title == null ? "" : act.title.toString();
                         Btn bb = new Btn(lbl, 0, new Runnable() {
                             public void run() {
-                                try { act.actionIntent.send(); } catch (Throwable ignored) {}
+                                if (ai == ctl.notifReplyAction) {
+                                    try { IslandNotificationListener.launchReply(getContext()); }
+                                    catch (Throwable ignored) {}
+                                } else {
+                                    try { act.actionIntent.send(); } catch (Throwable ignored) {}
+                                }
                                 collapse();
                             }
                         }, i == n - 1, false);
@@ -1798,6 +1964,10 @@ public class IslandView extends View implements IslandController.Host {
             }
             case IslandController.ST_BT: {
                 drawBtCard(c, left, top, w, h, a);
+                break;
+            }
+            case IslandController.ST_PRIVACY: {
+                drawPrivacyCard(c, left, top, w, h, a);
                 break;
             }
             case IslandController.ST_QUICK: {
@@ -2068,21 +2238,18 @@ public class IslandView extends View implements IslandController.Host {
         float lw = left + w - pad - lx;
         if (st.lyricsLines() == 0) {
             // 单行模式：标题 + 单句歌词放在原多行歌词区域，字号更大；下方只保留进度条与播放三键
-            float sc = st.lyricsFontScale();
-            float ss = st.songFontScale();
-            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, lx, top + dp(60), 15f * ss,
+            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, lx, top + dp(60), st.songTitleSp(),
                     colText, true, Paint.Align.LEFT, a, lw);
-            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, lx, top + dp(82), 10.5f * ss,
+            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, lx, top + dp(82), st.songArtistSp(),
                     colSub, false, Paint.Align.LEFT, a, lw);
             // 歌词与歌名/歌手左对齐并右移，避开封面正下方区域（封面正下方留空）
             drawLyrics(c, lx, top + dp(94), lw, dp(44), a);
         } else {
             drawLyrics(c, lx, top + dp(42), lw, dp(102), a);
             float ty = top + dp(158);
-            float ss = st.songFontScale();
-            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, left + pad, ty, 16f * ss,
+            text(c, ctl.trackTitle == null ? tr("未知曲目") : ctl.trackTitle, left + pad, ty, st.songTitleSp(),
                     colText, true, Paint.Align.LEFT, a, w - 2 * pad);
-            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, left + pad, ty + dp(21), 11f * ss,
+            text(c, ctl.trackArtist == null ? "" : ctl.trackArtist, left + pad, ty + dp(21), st.songArtistSp(),
                     colSub, false, Paint.Align.LEFT, a, w - 2 * pad);
         }
 
@@ -2311,7 +2478,7 @@ public class IslandView extends View implements IslandController.Host {
             float centerY = yTop + height / 2f;
             int save = c.save();
             c.clipRect(x - dp(2), yTop, x + width + dp(6), yTop + height);
-            text(c, embedded, x, centerY, 14f * sc, colText, false,
+            text(c, embedded, x, centerY, st.lyricLineSp(), colText, false,
                     Paint.Align.LEFT, a, width + dp(6));
             c.restoreToCount(save);
             return;
@@ -2349,10 +2516,10 @@ public class IslandView extends View implements IslandController.Host {
                 al *= clamp01((yTop + height - ly) / dp(13));
                 if (al <= 0.02f) continue;
                 float k = clamp01((Math.abs(d) - 1.02f) / 0.38f);
-                if (k < 0.995f) text(c, ln, x, ly, 14f * sc, colText, false, Paint.Align.LEFT, al * (1f - k), textW);
-                if (k > 0.005f) drawBlurLine(c, ln, x, ly, 14f * sc, colText, al * k, textW);
+                if (k < 0.995f) text(c, ln, x, ly, st.lyricLineSp(), colText, false, Paint.Align.LEFT, al * (1f - k), textW);
+                if (k > 0.005f) drawBlurLine(c, ln, x, ly, st.lyricLineSp(), colText, al * k, textW);
                 if (i == idx && hasTr) {
-                    text(c, trLine, x, ly + dp(15), 12f * sc, colSub, false,
+                    text(c, trLine, x, ly + dp(15), st.lyricTransSp(), colSub, false,
                             Paint.Align.LEFT, al, textW);
                 }
             }
@@ -2363,21 +2530,21 @@ public class IslandView extends View implements IslandController.Host {
         if (wt != null && idx < wt.length && wt[idx] != null && wt[idx].length == line.length()) {
             int n = 0;
             while (n < line.length() && wt[idx][n] <= pos) n++;
-            text(c, line, x, yMain, 14f * sc, colSub, false, Paint.Align.LEFT, a * 0.85f, textW);
+            text(c, line, x, yMain, st.lyricLineSp(), colSub, false, Paint.Align.LEFT, a * 0.85f, textW);
             if (n > 0) {
                 String prefix = line.substring(0, n);
-                text(c, prefix, x, yMain, 14f * sc, onMusic(), true, Paint.Align.LEFT, a, textW);
-                float px = x + widthOf(prefix, 14f * sc, true);
+                text(c, prefix, x, yMain, st.lyricLineSp(), onMusic(), true, Paint.Align.LEFT, a, textW);
+                float px = x + widthOf(prefix, st.lyricLineSp(), true);
                 p.setColor(accentUi);
                 p.setAlpha((int) (170 * a));
                 c.drawCircle(px, yMain + dp(8), dp(1.6f), p);
                 p.setAlpha(255);
             }
         } else {
-            text(c, line, x, yMain, 16f * sc, colText, false, Paint.Align.LEFT, a, textW);
+            text(c, line, x, yMain, st.lyricLineSp(), colText, false, Paint.Align.LEFT, a, textW);
         }
         if (hasTr) {
-            text(c, trLine, x, centerY + dp(13), 12f * sc, colSub, false,
+            text(c, trLine, x, centerY + dp(13), st.lyricTransSp(), colSub, false,
                     Paint.Align.LEFT, a * 0.85f, textW);
         }
         c.restoreToCount(save);
@@ -2613,11 +2780,20 @@ public class IslandView extends View implements IslandController.Host {
             }
 
             if (b.icon != 0) {
-                float iconCx = b.b.left + dp(19);
-                drawIcon(c, b.icon, iconCx, b.b.centerY(), dp(12.5f),
+                // 图标 + 文字整组居中：先量省略后的文字宽，再算整组起点，杜绝左右不对称
+                float iconW = dp(12.5f), gap = dp(6);
+                tx.setTextSize(spx(12.5f));
+                tx.setTypeface(tfBold);
+                CharSequence lbl = TextUtils.ellipsize(b.label, tx,
+                        Math.max(dp(10), b.b.width() - dp(38)), TextUtils.TruncateAt.END);
+                float tw = widthOf(lbl, 12.5f, true);
+                float total = iconW + gap + tw;
+                float x0 = b.b.centerX() - total / 2f;
+                float iconCx = x0 + iconW / 2f;
+                drawIcon(c, b.icon, iconCx, b.b.centerY(), iconW,
                         quickTint ? accentUi : textColor, a);
-                text(c, b.label, (iconCx + b.b.right) / 2f, b.b.centerY(), 12.5f, textColor,
-                        true, Paint.Align.CENTER, a, b.b.width() - dp(34));
+                text(c, lbl, x0 + iconW + gap, b.b.centerY(), 12.5f, textColor,
+                        true, Paint.Align.LEFT, a, tw + dp(4));
             } else {
                 text(c, b.label, b.b.centerX(), b.b.centerY(), 12.5f, textColor, true,
                         Paint.Align.CENTER, a, b.b.width() - dp(12));
@@ -3037,6 +3213,12 @@ public class IslandView extends View implements IslandController.Host {
                     gs.btTap = true;
                     return true;
                 }
+                if (!expanded && privDotVisible
+                        && Math.abs(x - privDotCx) < privDotD * 0.9f
+                        && Math.abs(y - privDotCy) < privDotD * 1.4f) {
+                    gs.privTap = true;
+                    return true;
+                }
                 gs.beginRest(ev);
                 ui.removeCallbacks(armDragRun);
                 hideAnimating = false;
@@ -3233,6 +3415,16 @@ public class IslandView extends View implements IslandController.Host {
                     }
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         openBt();
+                        lastTapTime = 0;
+                        lastTapCollapsed = false;
+                    }
+                    invalidate();
+                    return true;
+                }
+                if (gs.privTap) {
+                    gs.privTap = false;
+                    if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
+                        openPrivacy();
                         lastTapTime = 0;
                         lastTapCollapsed = false;
                     }

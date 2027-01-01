@@ -49,6 +49,7 @@ public final class BtDevices {
     private static final HashMap<String, Integer> LEVELS = new HashMap<>();
     private static BroadcastReceiver receiver = null;
     private static long lastRefresh = 0L;
+    private static android.os.PowerManager power = null;
 
     private BtDevices() {}
 
@@ -57,6 +58,7 @@ public final class BtDevices {
     public static synchronized void start(Context c) {
         if (receiver != null) return;
         final Context app = c.getApplicationContext();
+        try { power = (android.os.PowerManager) app.getSystemService(Context.POWER_SERVICE); } catch (Throwable ignored) {}
         receiver = new BroadcastReceiver() {
             @Override public void onReceive(Context ctx, Intent i) {
                 String act = i.getAction();
@@ -97,6 +99,11 @@ public final class BtDevices {
     @SuppressWarnings({"deprecation", "unchecked"})
     @SuppressLint("MissingPermission")
     private static void refresh(Context c) {
+        // 熄屏时不再主动枚举设备（省电）；广播仍会更新缓存，亮屏后第一次查询重新枚举
+        if (power != null && !power.isInteractive()) {
+            lastRefresh = android.os.SystemClock.elapsedRealtime();
+            return;
+        }
         lastRefresh = android.os.SystemClock.elapsedRealtime();
         ArrayList<Dev> out = new ArrayList<>();
         try {
