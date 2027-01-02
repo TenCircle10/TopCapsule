@@ -95,6 +95,14 @@ public class SettingsStore {
     /** 空闲胶囊与快捷面板用「底层封面」作背景 */
     public boolean idleCover()         { return sp.getBoolean("idle_cover", true); }
 
+    // ---------- 展开卡独立外观（与收起态胶囊解耦） ----------
+    /** 展开卡不透明度 0.15~1.0（默认 1.0） */
+    public float expandedBgAlpha() { return clamp(sp.getFloat("expanded_bg_alpha", 1f), 0.15f, 1f); }
+    /** 展开卡自定义背景色：0 = 跟随生效主题；非 0 时覆盖渐变底色 */
+    public int expandedBgColor()   { return sp.getInt("expanded_bg_color", 0); }
+    /** 展开卡材质覆盖：0 跟随主题 / 1 毛玻璃 / 2 液态玻璃 */
+    public int expandedGlassMode() { return clampInt(sp.getInt("expanded_glass_mode", 0), 0, 2); }
+
     // ---------- 空闲小组件轮播 ----------
     public boolean idleShowUnread()  { return sp.getBoolean("idle_show_unread", false); }
     public boolean idleShowAlarm()   { return sp.getBoolean("idle_show_alarm", false); }

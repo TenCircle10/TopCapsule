@@ -191,6 +191,11 @@ public class IslandView extends View implements IslandController.Host {
     private long netStamp = 0L, netLastRx = -1L, netLastTx = -1L;
     /** 收起态波形振幅系数：播放→暂停时缓慢滑平，不瞬切 */
     private float waveAmp = 0.18f;
+    /** 播放/暂停图标交叉淡入淡出系数：0=播放三角，1=暂停双竖条 */
+    private float playMorph = 0f;
+    private float playVel = 0f;
+    /** 松手后仍沿用 pressS 平滑回弹的按钮索引，避免缩放瞬跳闪烁 */
+    private int releasingIdx = -1;
     private long netRxBps = 0L, netTxBps = 0L;
     private int lastMinute = -1;
     private float privDotCx = 0f, privDotCy = 0f, privDotD = 0f;
@@ -303,6 +308,14 @@ public class IslandView extends View implements IslandController.Host {
         waveAmp += (waveTarget - waveAmp) * waveK;
         if (Math.abs(waveTarget - waveAmp) > 0.004f) moving = true;
         else waveAmp = waveTarget;
+        // 播放↔暂停：欠阻尼弹簧驱动，图标交叉淡入淡出并轻微过冲回弹（参考小米）
+        float playTarget = ctl.playing ? 1f : 0f;
+        float force = (playTarget - playMorph) * 260f - playVel * 22f;
+        playVel += force * (float) dt;
+        playMorph += playVel * (float) dt;
+        if (Math.abs(playTarget - playMorph) > 0.004f || Math.abs(playVel) > 0.01f) moving = true;
+        else { playMorph = playTarget; playVel = 0f; }
+        if (releasingIdx >= 0 && Math.abs(eng.pressS.position - 1f) < 0.004f) releasingIdx = -1;
         // 隐私小绿点呼吸闪烁需要持续帧驱动
         if (st.privacyDots() && st.privacyPulse()
                 && (PrivacyMonitor.micActive() || PrivacyMonitor.cameraActive())) moving = true;
@@ -525,7 +538,9 @@ public class IslandView extends View implements IslandController.Host {
                 ? Math.max(whost.getCutoutWidth() + dp(20), dp(140) * ds)
                 : dp(132) * ds;
         if (ctl.state == IslandController.ST_NONE && st.clockEnabled()) {
-            base = Math.max(base, fitWidth(clockLabel(), st.idleClockSp(), 20, 86, 260) * ds);
+            // 根因修复：此前按「当前轮播文案」算宽度，轮播切到短文案时胶囊肉眼可见地缩窄。
+            // 改为取所有启用小组件的最长文案宽度，整轮宽度恒定。
+            base = Math.max(base, fitWidth(idleWidestLabel(), st.idleClockSp(), 20, 86, 260) * ds);
         }
         float w = Math.max(base * st.widthScale() * hs, dp(72) * hs);
         return Math.min(w, Math.max(dp(72), sw - dp(12)));
@@ -535,6 +550,26 @@ public class IslandView extends View implements IslandController.Host {
         float hs = st.heightScale();
         float base = whost.hasCutout() ? whost.getCutoutHeight() + dp(10) : dp(34);
         return Math.max(dp(30) * hs, Math.min(dp(40) * hs, base * hs));
+    }
+
+    /** 空闲轮播可能出现的最长文案（用于稳定胶囊宽度，不随轮播收缩） */
+    private String idleWidestLabel() {
+        String best = clockBaseLabel();
+        String[] candidates = new String[]{
+                "88 条未读",
+                "闹钟 12:88",
+                "电量 100%",
+                "↑888.8M ↓888.8M"
+        };
+        if (st.idleShowUnread()) best = longest(best, candidates[0]);
+        if (st.idleShowAlarm()) best = longest(best, candidates[1]);
+        if (st.idleShowBattery()) best = longest(best, candidates[2]);
+        if (st.idleShowNet()) best = longest(best, candidates[3]);
+        return best;
+    }
+
+    private String longest(String a, String b) {
+        return a == null ? b : (b != null && b.length() > a.length() ? b : a);
     }
 
     /** 每秒采样一次全局上下行速率（TrafficStats，本机流量） */
@@ -1276,15 +1311,22 @@ public class IslandView extends View implements IslandController.Host {
             drawCoverBg(canvas, tmp, overall, expanded);
         } else {
             ensureBg(h);
-            bgPaint.setAlpha((int) (255 * overall * st.bgAlpha()));
+            float op = expanded ? st.expandedBgAlpha() : st.bgAlpha();
+            int custom = expanded ? st.expandedBgColor() : 0;
+            if (custom != 0) {
+                bgPaint.setShader(null);
+                bgPaint.setColor(custom);
+            }
+            bgPaint.setAlpha((int) (255 * overall * op));
             canvas.drawPath(path, bgPaint);
             bgPaint.setAlpha(255);
         }
 
-        // 毛玻璃 / 液态玻璃 / 发丝描边：纯色与透明模式下不再叠加
+        // 毛玻璃 / 液态玻璃 / 发丝描边：展开卡可独立指定材质
         if (themedBg) {
-            if (theme == SettingsStore.THEME_GLASS) drawGlassSheen(canvas, tmp, overall);
-            if (theme == SettingsStore.THEME_LIQUID) drawLiquidGlass(canvas, tmp, overall);
+            int glass = expanded && st.expandedGlassMode() != 0 ? st.expandedGlassMode() : theme;
+            if (glass == SettingsStore.THEME_GLASS) drawGlassSheen(canvas, tmp, overall);
+            if (glass == SettingsStore.THEME_LIQUID) drawLiquidGlass(canvas, tmp, overall);
             if (true) {
                 hairPaint.setStyle(Paint.Style.STROKE);
                 hairPaint.setStrokeWidth(Math.max(1f, dp(theme == SettingsStore.THEME_LIGHT ? 0.8f : 1.0f)));
@@ -2197,7 +2239,7 @@ public class IslandView extends View implements IslandController.Host {
         String appLbl = ctl.appLabel == null ? tr("正在播放") : ctl.appLabel;
         text(c, appLbl, left + pad + dp(20), top + dp(27),
                 9.5f, colText, false, Paint.Align.LEFT, a * 0.72f, w - 2 * pad - dp(56));
-        if (ctl.playing) drawBars(c, left + w - pad - dp(6), top + dp(27), a);
+        if (playMorph > 0.01f) drawBars(c, left + w - pad - dp(6), top + dp(27), a * playMorph);
         // 音频输出为耳机时：徽章挂右上角、律动条左侧，纯展示不可点；暂停不清空（输出没变就一直挂着）
         {
             String hp = headphoneName();
@@ -2206,7 +2248,7 @@ public class IslandView extends View implements IslandController.Host {
                 float fixed = dp(10) + iconS * 2 + dp(6) + dp(10);
                 float badgeRight = left + w - pad - dp(6) - dp(17);   // 律动条左缘再留 8dp
                 float avail = badgeRight - (left + pad + dp(20) + widthOf(appLbl, 9.5f, false)) - fixed - dp(8);
-                if (avail >= dp(16)) {
+                if (avail >= dp(8)) {
                     tx.setTextSize(spx(9.5f));
                     tx.setTypeface(tfNormal);
                     CharSequence name = TextUtils.ellipsize(hp, tx, Math.min(avail, dp(90)),
@@ -2228,7 +2270,11 @@ public class IslandView extends View implements IslandController.Host {
                     drawLucide(c, 0, icx, top + dp(27), iconS * 1.7f, colSub, a);
                     text(c, name, icx + iconS + dp(6), top + dp(27), 9.5f, colSub,
                             false, Paint.Align.LEFT, a, widthOf(name, 9.5f, false) + dp(6));
+                } else {
+                    Diag.log("badge", "skipped: avail=" + avail + " appLbl=" + appLbl + " hp=" + hp, null);
                 }
+            } else {
+                Diag.log("badge", "no audio output headphone route", null);
             }
         }
 
@@ -2774,7 +2820,8 @@ public class IslandView extends View implements IslandController.Host {
     private void drawBtnRow(Canvas c, float a) {
         for (int i = 0; i < btns.size(); i++) {
             Btn b = btns.get(i);
-            boolean pressed = i == gs.pressedIdx;
+            boolean pressed = i == gs.pressedIdx || (i == releasingIdx
+                    && Math.abs(eng.pressS.position - 1f) > 0.004f);
             float rad = b.b.height() / 2f;
             if (pressed) {
                 float sc = Math.min(1.12f, Math.max(0.90f, (float) eng.pressS.position));
@@ -2821,6 +2868,20 @@ public class IslandView extends View implements IslandController.Host {
                 continue;
             }
 
+            if (b.style == 3) {
+                // 播放↔暂停：两枚圆角图标交叉淡入淡出并轻微缩放，消除硬切
+                float cx = b.b.centerX(), cy = b.b.centerY();
+                float sz = b.b.height() * 0.44f;
+                int icCol = isLightTheme() ? 0xFF15111A : 0xFFFFFFFF;
+                float m = clamp01(playMorph);
+                // 形变中段：三角形朝尖端方向微移，双竖条向左移一小下再弹回
+                float shift = (float) Math.sin(Math.PI * m) * dp(3.5f);
+                drawIcon(c, ICON_PLAY, cx + shift * 0.6f, cy, sz * (1f - 0.10f * m),
+                        icCol, a * (1f - m));
+                drawIcon(c, ICON_PAUSE, cx - shift * 0.6f, cy, sz * (0.90f + 0.10f * m),
+                        icCol, a * m);
+                continue;
+            }
             if (b.icon != 0) {
                 // 图标 + 文字整组居中：先量省略后的文字宽，再算整组起点，杜绝左右不对称
                 float iconW = dp(12.5f), gap = dp(6);
@@ -3607,6 +3668,7 @@ public class IslandView extends View implements IslandController.Host {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         }
                     }
+                    if (gs.pressedIdx >= 0) releasingIdx = gs.pressedIdx;
                     gs.pressedAny = false;
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
                         if (tapSecondPending) {

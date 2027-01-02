@@ -37,9 +37,21 @@ public final class NotifTextRules {
     public static final int KIND_SPEED = 3;
     /** 高级：原始正则，取第 1 捕获组为摘要 */
     public static final int KIND_CUSTOM = 4;
+    /** 简洁片段语法：每行「类型:内容」，零正则门槛（推荐） */
+    public static final int KIND_TOKENS = 5;
 
     public static final String[] KIND_NAMES = {
-            "包含关键词", "提取百分比", "提取多组设备电量", "提取传输速率", "原始正则"
+            "片段拼接", "包含关键词", "提取百分比", "提取多组设备电量", "提取传输速率", "原始正则"
+    };
+    /** 片段语法按钮：类型名 → 插入模板 */
+    public static final String[] TOKEN_BUTTONS = {
+            "夹取文字", "夹取数字", "文字", "名字", "数字", "百分比", "分隔符", "速率", "任意"
+    };
+    public static final String[] TOKEN_HINTS = {
+            "文字:前缀\n名字:目标\n文字:后缀",
+            "文字:前缀\n数字:目标\n文字:后缀",
+            "文字:正在运行：", "名字:设备名", "数字:设备数", "百分比:电量",
+            "分隔符:—", "速率:速度", "任意:内容"
     };
 
     // ---------- 命中动作（图形化按钮选项） ----------
@@ -79,6 +91,8 @@ public final class NotifTextRules {
         public String keyword = "";
         /** 原始正则：仅 KIND_CUSTOM 使用 */
         public String regex = "";
+        /** 简洁片段语法：每行「类型:内容」，仅 KIND_TOKENS 使用 */
+        public String syntax = "";
         public int kind = KIND_CONTAINS;
         public int action = ACT_SUMMARY;
         public boolean enabled = true;
@@ -93,6 +107,7 @@ public final class NotifTextRules {
                 o.put("pkg", pkg);
                 o.put("keyword", keyword);
                 o.put("regex", regex);
+                o.put("syntax", syntax);
                 o.put("kind", kind);
                 o.put("action", action);
                 o.put("enabled", enabled);
@@ -112,7 +127,8 @@ public final class NotifTextRules {
                 r.pkg = o.optString("pkg", "");
                 r.keyword = o.optString("keyword", "");
                 r.regex = o.optString("regex", "");
-                r.kind = clampInt(o.optInt("kind", KIND_CONTAINS), 0, KIND_CUSTOM);
+                r.syntax = o.optString("syntax", "");
+                r.kind = clampInt(o.optInt("kind", KIND_CONTAINS), 0, KIND_TOKENS);
                 r.action = clampInt(o.optInt("action", ACT_SUMMARY), 0, ACT_IGNORE);
                 r.enabled = o.optBoolean("enabled", true);
                 r.builtin = o.optBoolean("builtin", false);
@@ -156,16 +172,18 @@ public final class NotifTextRules {
         if (index == 0) {
             r.id = "unibattery_devices";
             r.label = "UniBattery 设备电量";
-            r.pkg = ""; // 通知来源包名因 ROM 而异，按文本自动识别更稳
+            r.pkg = "com.unibattery"; // 实机确认：UniBattery 1.0.9 包名
             r.kind = KIND_NAME_PERCENT;
-            r.keyword = "devices connected";
+            r.keyword = ""; // 兼容「联想手写笔 — 96%」单设备与「2 devices connected」多设备
             r.action = ACT_BT;
         } else if (index == 1) {
             r.id = "syncthing_transfer";
-            r.label = "Syncthing 传输";
+            r.label = "Syncthing 传输中";
             r.pkg = "com.github.catfriend1.syncthingandroid";
-            r.kind = KIND_CONTAINS;
-            r.keyword = ""; // 等真实通知样例：粘贴到实时预览后点选关键词
+            // 实机通知「正在运行：2 台设备在线且处于最新状态」是空闲态，不命中；
+            // 只有真正同步/传输时才显示
+            r.kind = KIND_CUSTOM;
+            r.regex = "(同步中|传输中|正在发送|正在接收|Syncing)[^\\n]*";
             r.action = ACT_SUMMARY;
         }
         return r;
@@ -176,6 +194,7 @@ public final class NotifTextRules {
     /** 图形化选项 → 安全正则；KIND_CUSTOM 直接用用户正则；null 表示规则不完整 */
     public static String buildRegex(Rule r) {
         if (r == null) return null;
+        if (r.kind == KIND_TOKENS) return buildTokenRegex(r.syntax);
         if (r.kind == KIND_CUSTOM) {
             String raw = r.regex == null ? "" : r.regex.trim();
             return NotifyRules.safeCompile(raw) != null ? raw : null;
@@ -196,6 +215,58 @@ public final class NotifTextRules {
                     + "\\s*[—–\\-:：一]\\s*(\\d{1,3})\\s*%";
         }
         return null;
+    }
+
+    /**
+     * 简洁片段语法 → 安全正则。
+     * 每行格式「类型:内容」，类型见 TOKEN_BUTTONS；未写类型默认按「文字」处理。
+     * 捕获组顺序与字段名由 tokenNames() 一一对应，全程不出现正则符号。
+     */
+    public static String buildTokenRegex(String syntax) {
+        if (syntax == null || syntax.trim().isEmpty()) return null;
+        StringBuilder sb = new StringBuilder();
+        for (String raw : syntax.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int c = line.indexOf(':');
+            String type = c >= 0 ? line.substring(0, c).trim() : "文字";
+            String val = c >= 0 ? line.substring(c + 1).trim() : line;
+            String pat = tokenPattern(type, val);
+            if (pat == null) return null;
+            sb.append(pat);
+        }
+        return sb.length() == 0 ? null : sb.toString();
+    }
+
+    /** 单个片段 → 正则片段；捕获型片段用括号包住，顺序对应 tokenNames() */
+    private static String tokenPattern(String type, String val) {
+        if ("文字".equals(type) || "分隔符".equals(type)) {
+            return val.isEmpty() ? null : Pattern.quote(val);
+        }
+        if ("名字".equals(type)) return "([^\\s·、,，;；|—–\\-:：一]+?)";
+        if ("数字".equals(type)) return "(\\d[\\d,]{0,9})";
+        if ("百分比".equals(type)) return "(\\d[\\d,]{0,9})\\s*%";
+        if ("速率".equals(type)) return "(\\d+(?:\\.\\d+)?)\\s*(?:B|KB|MB|GB)\\s*/\\s*s";
+        if ("任意".equals(type)) return "(.{1,80}?)";
+        return null;
+    }
+
+    /** 按片段顺序返回捕获字段名（供实时预览展示「设备名=xxx」） */
+    public static List<String> tokenNames(String syntax) {
+        List<String> out = new ArrayList<>();
+        if (syntax == null) return out;
+        for (String raw : syntax.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int c = line.indexOf(':');
+            String type = c >= 0 ? line.substring(0, c).trim() : "文字";
+            String val = c >= 0 ? line.substring(c + 1).trim() : line;
+            if ("名字".equals(type) || "数字".equals(type) || "百分比".equals(type)
+                    || "速率".equals(type) || "任意".equals(type)) {
+                out.add(val.isEmpty() ? type : val);
+            }
+        }
+        return out;
     }
 
     /** 校验规则是否可用于匹配（不修改规则） */
@@ -270,6 +341,24 @@ public final class NotifTextRules {
             if (percent < 0 || percent > 100) return null;
             summary.append(percent).append("%");
             fields.put("percent", String.valueOf(percent));
+        } else if (r.kind == KIND_TOKENS) {
+            if (!m.find()) return null;
+            List<String> names = tokenNames(r.syntax);
+            for (int i = 0; i < names.size() && i + 1 <= m.groupCount(); i++) {
+                String v = m.group(i + 1);
+                fields.put(names.get(i), v == null ? "" : v.trim());
+            }
+            StringBuilder out = new StringBuilder();
+            for (java.util.Map.Entry<String, String> en : fields.entrySet()) {
+                if (out.length() > 0) out.append(" · ");
+                out.append(en.getKey()).append(" ").append(en.getValue());
+            }
+            if (out.length() == 0) out.append(m.group());
+            summary.append(out);
+            for (String v : fields.values()) {
+                int lv = parseInt(v, -1);
+                if (lv >= 0 && lv <= 100 && percent < 0) percent = lv;
+            }
         } else if (r.kind == KIND_CONTAINS) {
             if (!m.find()) return null;
             summary.append(kw);

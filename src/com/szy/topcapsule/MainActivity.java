@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
     /** 规则图形化编辑器草稿（就地重建后保留输入） */
     private static String editingRuleId = null;
     private static String draftLabel = "", draftKeyword = "", draftRegex = "", draftPreview = "";
-    private static String draftPkg = "", draftDeviceName = "TopCapsule";
+    private static String draftPkg = "", draftDeviceName = "TopCapsule", draftSyntax = "";
     private static int previewHistoryIdx = 0;
     private final LinkedHashMap<String, Integer> sectionStarts = new LinkedHashMap<>();
     /** 每个页面的滚动位置：返回上级时保持原样 */
@@ -135,6 +135,10 @@ public class MainActivity extends Activity {
         savedScrollY = pageScroll.containsKey(page) ? pageScroll.get(page) : 0;
         savedPage = page;
         applyPalette();
+        if ("main".equals(page)) SettingsNavigator.unregisterPredictiveBack(this);
+        else SettingsNavigator.registerPredictiveBack(this, new Runnable() {
+            @Override public void run() { navigate("main"); }
+        });
         try {
             build();
             checkGuide();
@@ -158,18 +162,46 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private void navigate(String key) {
+    private void navigate(final String key) {
         if (scrollView != null) pageScroll.put(page, scrollView.getScrollY());
-        page = key;
-        savedPage = key;
-        savedScrollY = pageScroll.containsKey(key) ? pageScroll.get(key) : 0;
-        rebuild();
+        final boolean forward = !"main".equals(key) && "main".equals(page);
+        SettingsNavigator.transition(this, forward, new Runnable() {
+            @Override public void run() {
+                page = key;
+                savedPage = key;
+                savedScrollY = pageScroll.containsKey(key) ? pageScroll.get(key) : 0;
+                rebuild();
+            }
+        });
     }
 
-    @Override
+    /** 在 super.onCreate 之前解析主题，杜绝首帧白闪 */
+    private int themeRes() {
+        int m = st.appThemeMode();
+        if (m == SettingsStore.APP_THEME_OLED) return R.style.AppThemeOled;
+        if (m == SettingsStore.APP_THEME_DARK) return R.style.AppThemeDark;
+        if (m == SettingsStore.APP_THEME_SYSTEM) {
+            int ui = getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK;
+            if (ui == android.content.res.Configuration.UI_MODE_NIGHT_YES) return R.style.AppThemeDark;
+        }
+        return R.style.AppTheme;
+    }
+
+    /** 仅主题模式变化时才真实重建 Activity（已在 super.onCreate 前套用深色主题，不会白闪） */
+    private void restartWithTheme() {
+        if (scrollView != null) pageScroll.put(page, scrollView.getScrollY());
+        super.recreate();
+    }
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, isDark() ? R.style.DialogThemeDark : R.style.DialogThemeLight);
+    }
+
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         st = new SettingsStore(this);
+        setTheme(themeRes());
+        super.onCreate(savedInstanceState);
         applyPalette();
         rebuild();
     }
@@ -287,7 +319,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isPercentKey(String key) {
-        return "lyrics_font_scale".equals(key) || "width_scale".equals(key)
+        return "expanded_bg_alpha".equals(key) || "lyrics_font_scale".equals(key) || "width_scale".equals(key)
                 || "expanded_width_scale".equals(key) || "bg_alpha".equals(key)
                 || "radius_scale".equals(key) || "font_scale".equals(key)
                 || "height_scale".equals(key)
@@ -295,6 +327,7 @@ public class MainActivity extends Activity {
     }
 
     private float sliderValue(SettingsStore st, String key) {
+        if ("expanded_bg_alpha".equals(key)) return st.expandedBgAlpha() * 100f;
         if ("width_scale".equals(key)) return st.widthScale() * 100f;
         if ("expanded_width_scale".equals(key)) return st.expandedWidthScale() * 100f;
         if ("bg_alpha".equals(key)) return st.bgAlpha() * 100f;
@@ -458,7 +491,7 @@ public class MainActivity extends Activity {
         themeBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 st.setAppThemeMode((st.appThemeMode() + 1) % 4);
-                rebuild();
+                restartWithTheme();
             }
         });
         titleRow.addView(themeBtn);
@@ -756,6 +789,17 @@ public class MainActivity extends Activity {
                 valueText(shadeModeName()), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickShadeMode(); }
                 });
+        // 展开卡独立材质与不透明度（与收起态解耦）
+        header(look, "展开卡独立外观");
+        addRow(look, "展开卡材质", "毛玻璃＝磨砂高光；液态玻璃＝流动光斑 + 折射亮边",
+                valueText(expandedGlassName()), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickExpandedGlass(); }
+                });
+        addSliderRow(look, "展开卡不透明度", "expanded_bg_alpha", 15, 100, "%");
+        addRow(look, "展开卡背景色", "0 表示跟随生效主题，可单独指定纯色",
+                valueText(expandedColorName()), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickExpandedColor(); }
+                });
         addRow(look, "展开背景", "仅影响展开后的卡片，收起态仍用主题胶囊底",
                 valueText(panelBgName()), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickPanelBg(); }
@@ -861,7 +905,7 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) {
                         final String[] labels = new String[motionOpts.length];
                         for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, motionOpts[i]);
-                        new AlertDialog.Builder(MainActivity.this)
+                        dialog()
                                 .setTitle(Loc.t(MainActivity.this, "动效风格"))
                                 .setSingleChoiceItems(labels, st.motionStyle(),
                                         new DialogInterface.OnClickListener() {
@@ -884,7 +928,7 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) {
                         final String[] labels = new String[expUpOpts.length];
                         for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, expUpOpts[i]);
-                        new AlertDialog.Builder(MainActivity.this)
+                        dialog()
                                 .setTitle(Loc.t(MainActivity.this, "展开态上滑"))
                                 .setSingleChoiceItems(labels, st.gestureExpandedSwipeUp(),
                                         new DialogInterface.OnClickListener() {
@@ -903,7 +947,7 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) {
                         final String[] labels = new String[upOpts.length];
                         for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, upOpts[i]);
-                        new AlertDialog.Builder(MainActivity.this)
+                        dialog()
                                 .setTitle(Loc.t(MainActivity.this, "上滑胶囊"))
                                 .setSingleChoiceItems(labels, st.gestureSwipeUp(),
                                         new DialogInterface.OnClickListener() {
@@ -934,7 +978,7 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) {
                         final String[] labels = new String[filterNames.length];
                         for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, filterNames[i]);
-                        new AlertDialog.Builder(MainActivity.this)
+                        dialog()
                                 .setTitle(Loc.t(MainActivity.this, "过滤模式"))
                                 .setSingleChoiceItems(labels, Math.min(Math.max(st.appFilterMode(), 0), 2),
                                         new DialogInterface.OnClickListener() {
@@ -1104,7 +1148,7 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) {
                         final String[] labels = new String[lyricLineOpts.length];
                         for (int i = 0; i < labels.length; i++) labels[i] = Loc.t(MainActivity.this, lyricLineOpts[i]);
-                        new AlertDialog.Builder(MainActivity.this)
+                        dialog()
                                 .setTitle(Loc.t(MainActivity.this, "歌词行数"))
                                 .setSingleChoiceItems(labels, st.lyricsLines(),
                                         new DialogInterface.OnClickListener() {
@@ -1236,9 +1280,9 @@ public class MainActivity extends Activity {
 
         header(root, "使用");
         LinearLayout helpCard = card(root);
-        TextView help = text("单击药丸：按「手势与唤出」里的配置执行（默认展开当前卡片/快捷面板）\n"
-                + "双击药丸：默认锁屏，可在设置里改为快捷面板或无动作\n"
-                + "长按药丸：默认打开快捷面板（手电筒 / 勿扰 / 锁屏 / 计时）\n"
+        TextView help = text("单击胶囊：按「手势与唤出」里的配置执行（默认展开当前卡片/快捷面板）\n"
+                + "双击胶囊：默认锁屏，可在设置里改为快捷面板或无动作\n"
+                + "长按胶囊：默认打开快捷面板（手电筒 / 勿扰 / 锁屏 / 计时）\n"
                 + "音乐卡：拖动进度条可跳转，点击左右键切歌，点左上角箭头收起",
                 13f, SECONDARY, false);
         help.setPadding(dp(16), dp(14), dp(16), dp(14));
@@ -1373,6 +1417,60 @@ public class MainActivity extends Activity {
         return "顶栏胶囊";
     }
 
+    private String expandedGlassName() {
+        int m = st.expandedGlassMode();
+        if (m == 1) return "毛玻璃";
+        if (m == 2) return "液态玻璃";
+        return "跟随主题";
+    }
+
+    private void pickExpandedGlass() {
+        final String[] names = {"跟随主题", "毛玻璃", "液态玻璃"};
+        dialog()
+                .setTitle(Loc.t(this, "展开卡材质"))
+                .setSingleChoiceItems(names, st.expandedGlassMode(), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.put("expanded_glass_mode", which);
+                        IslandController.get().notifyChanged();
+                        d.dismiss();
+                        rebuild();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private String expandedColorName() {
+        int c = st.expandedBgColor();
+        if (c == 0) return "跟随主题";
+        for (int i = 0; i < PANEL_BG_COLORS.length; i++) {
+            if (PANEL_BG_COLORS[i] == c) return PANEL_BG_COLOR_NAMES[i];
+        }
+        return "自定义";
+    }
+
+    private void pickExpandedColor() {
+        final String[] names = new String[PANEL_BG_COLORS.length + 1];
+        names[0] = "跟随主题";
+        System.arraycopy(PANEL_BG_COLOR_NAMES, 0, names, 1, PANEL_BG_COLORS.length);
+        int cur = 0;
+        for (int i = 0; i < PANEL_BG_COLORS.length; i++) {
+            if (PANEL_BG_COLORS[i] == st.expandedBgColor()) cur = i + 1;
+        }
+        dialog()
+                .setTitle(Loc.t(this, "展开卡背景色"))
+                .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.put("expanded_bg_color", which == 0 ? 0 : PANEL_BG_COLORS[which - 1]);
+                        IslandController.get().notifyChanged();
+                        d.dismiss();
+                        rebuild();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
     private String shadeModeName() {
         int m = st.shadeMode();
         if (m == 1) return "下拉时始终隐藏";
@@ -1382,7 +1480,7 @@ public class MainActivity extends Activity {
 
     private void pickShadeMode() {
         final String[] names = {"关闭", "下拉时始终隐藏", "下拉时跟随显隐"};
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "下拉状态栏联动"))
                 .setSingleChoiceItems(names, st.shadeMode(), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -1400,13 +1498,13 @@ public class MainActivity extends Activity {
 
     private void pickAppThemeMode() {
         final String[] names = {"跟随系统", "浅色", "深色", "OLED 纯黑"};
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "设置页明暗模式"))
                 .setSingleChoiceItems(names, st.appThemeMode(), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
                         st.setAppThemeMode(which);
                         d.dismiss();
-                        rebuild();
+                        restartWithTheme();
                     }
                 })
                 .setNegativeButton(Loc.t(this, "取消"), null)
@@ -1504,11 +1602,12 @@ public class MainActivity extends Activity {
                         NotifTextRules.Rule nr = new NotifTextRules.Rule();
                         nr.id = "custom_" + System.currentTimeMillis();
                         nr.label = "自定义规则";
-                        nr.kind = NotifTextRules.KIND_CONTAINS;
+                        nr.kind = NotifTextRules.KIND_TOKENS;
+                        nr.syntax = "文字:前缀\n名字:目标\n文字:后缀";
                         nr.action = NotifTextRules.ACT_SUMMARY;
                         rules.add(nr); ruleSave(rules);
                         editingRuleId = nr.id;
-                        draftLabel = nr.label; draftKeyword = ""; draftRegex = "";
+                        draftLabel = nr.label; draftKeyword = ""; draftRegex = ""; draftSyntax = nr.syntax;
                         draftPkg = ""; draftPreview = "";
                         rebuild();
                     }
@@ -1578,6 +1677,35 @@ public class MainActivity extends Activity {
                             r.kind = kind; ruleSave(rules); rebuild();
                         }
                     }));
+        }
+
+        if (r.kind == NotifTextRules.KIND_TOKENS) {
+            note(ed, "零正则门槛：每行写一个片段「类型:内容」，点下方按钮自动插入。\n"
+                    + "例：要取「剩余电量：6,630 mAh」里的数字，写「文字:剩余电量：」「数字:电量」「文字:mAh」，"
+                    + "即只取夹在这两段文字中间的内容；完全不用写正则符号。");
+            ed.addView(fieldBox("每行一个片段，例如：文字:剩余电量：\n数字:电量\n文字:mAh",
+                    r.syntax.isEmpty() ? draftSyntax : r.syntax, true));
+            final EditText synEt = (EditText) ed.getChildAt(ed.getChildCount() - 1);
+            synEt.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    r.syntax = s.toString(); draftSyntax = r.syntax; ruleSave(rules);
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {}
+            });
+            LinearLayout tokRow = chipRow(ed);
+            for (int k = 0; k < NotifTextRules.TOKEN_BUTTONS.length; k++) {
+                final String tpl = NotifTextRules.TOKEN_HINTS[k];
+                tokRow.addView(chip("＋" + NotifTextRules.TOKEN_BUTTONS[k], false,
+                        new View.OnClickListener() {
+                            @Override public void onClick(View v) {
+                                String cur = synEt.getText().toString();
+                                String next = cur.isEmpty() ? tpl : cur + "\n" + tpl;
+                                synEt.setText(next);
+                                synEt.setSelection(next.length());
+                            }
+                        }));
+            }
         }
 
         if (r.kind == NotifTextRules.KIND_CONTAINS || r.kind == NotifTextRules.KIND_NAME_PERCENT) {
@@ -1792,7 +1920,7 @@ public class MainActivity extends Activity {
     private void showDiag() {
         Diag.log("ui", "diagnostic report generated");
         final String report = Diag.report(this);
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "诊断日志"))
                 .setMessage(report)
                 .setPositiveButton(Loc.t(this, "分享"), new android.content.DialogInterface.OnClickListener() {
@@ -1858,7 +1986,7 @@ public class MainActivity extends Activity {
     }
 
     private void showLicense() {
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "开源许可"))
                 .setMessage(licenseText())
                 .setPositiveButton(Loc.t(this, "知道了"), null)
@@ -1878,7 +2006,7 @@ public class MainActivity extends Activity {
 
     private void pickDateFormat() {
         final String[] names = dateFormatNames();
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "日期格式"))
                 .setSingleChoiceItems(names, st.dateFormat(), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -1900,7 +2028,7 @@ public class MainActivity extends Activity {
 
     private void pickLanguage() {
         final String[] names = {Loc.t(this, "跟随系统"), "简体中文", "English"};
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "应用语言"))
                 .setSingleChoiceItems(names, Math.min(2, Math.max(0, st.language())),
                         new DialogInterface.OnClickListener() {
@@ -1945,7 +2073,7 @@ public class MainActivity extends Activity {
             labels[i] = quickActionName(keys[i]);
             checked[i] = cur.contains(keys[i]);
         }
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "快捷面板按钮"))
                 .setMultiChoiceItems(labels, checked, new DialogInterface.OnMultiChoiceClickListener() {
                     @Override public void onClick(DialogInterface d, int which, boolean isChecked) {
@@ -1973,7 +2101,7 @@ public class MainActivity extends Activity {
                             final int[] values, final String key) {
         final String[] labels = new String[options.length];
         for (int i = 0; i < options.length; i++) labels[i] = Loc.t(this, options[i]);
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, title))
                 .setSingleChoiceItems(labels, current, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -1994,7 +2122,7 @@ public class MainActivity extends Activity {
             if (vals[i][0] == st.lowBatteryPct() && vals[i][1] == st.critBatteryPct()
                     && vals[i][2] == st.highBatteryPct()) cur = i;
         }
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "电量提醒预设"))
                 .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2019,7 +2147,7 @@ public class MainActivity extends Activity {
     private void pickPanelBg() {
         final String[] names = new String[PANEL_BG_NAMES.length];
         for (int i = 0; i < names.length; i++) names[i] = Loc.t(this, PANEL_BG_NAMES[i]);
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "展开背景"))
                 .setSingleChoiceItems(names, st.panelBg(), new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2049,7 +2177,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < PANEL_BG_COLORS.length; i++) {
             if (PANEL_BG_COLORS[i] == st.panelBgColor()) cur = i;
         }
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "纯色背景颜色"))
                 .setSingleChoiceItems(names, cur, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2081,7 +2209,7 @@ public class MainActivity extends Activity {
             items[i] = (i + 1) + ". " + pkgLabel(list.get(i));
         }
         items[list.size()] = "+ " + Loc.t(this, "添加应用…");
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "通知优先级"))
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2095,7 +2223,7 @@ public class MainActivity extends Activity {
 
     private void editNotifPriority(final List<String> list, final int idx) {
         final String[] acts = {Loc.t(this, "上移"), Loc.t(this, "下移"), Loc.t(this, "移出名单")};
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(pkgLabel(list.get(idx)))
                 .setItems(acts, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2159,7 +2287,7 @@ public class MainActivity extends Activity {
         list.setAdapter(adapter);
         box.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(320)));
-        final AlertDialog dialog = new AlertDialog.Builder(this)
+        final AlertDialog dialog = dialog()
                 .setTitle(Loc.t(this, title))
                 .setView(box)
                 .setNegativeButton(Loc.t(this, "取消"), null)
@@ -2235,7 +2363,7 @@ public class MainActivity extends Activity {
                 Loc.fmt(this, "强调色：%s", aOv == 0 ? Loc.t(this, "跟随全局") : accentName(aOv)),
                 Loc.t(this, "清除此应用的设置")
         };
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(label)
                 .setItems(items, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2259,7 +2387,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < THEME_NAMES.length; i++) names[i + 1] = Loc.t(this, THEME_NAMES[i]);
         int cur = st.appThemeOverride(pkg);
         int checked = cur < 0 ? 0 : Math.min(THEME_NAMES.length, cur + 1);
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "分应用外观"))
                 .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2281,7 +2409,7 @@ public class MainActivity extends Activity {
         int curColor = st.appAccentOverride(pkg);
         int checked = 0;
         for (int i = 0; i < ACCENTS.length; i++) if (ACCENTS[i] == curColor) checked = i + 1;
-        new AlertDialog.Builder(this)
+        dialog()
                 .setTitle(Loc.t(this, "分应用外观"))
                 .setSingleChoiceItems(names, checked, new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int which) {
@@ -2387,7 +2515,7 @@ public class MainActivity extends Activity {
                 toast("恢复失败：不是有效的顶栏胶囊备份文件");
                 return;
             }
-            new AlertDialog.Builder(this)
+            dialog()
                     .setTitle(Loc.t(this, "确认恢复设置？"))
                     .setMessage(Loc.t(this, "这会用备份文件覆盖当前全部设置（包括外观、过滤名单、手势、通知设置等），且无法撤销。"))
                     .setPositiveButton(Loc.t(this, "恢复"), new DialogInterface.OnClickListener() {

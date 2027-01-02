@@ -453,7 +453,7 @@ public final class Loc {
         p("复制失败", "Copy failed");
         p("顶栏胶囊诊断日志", "TopCapsule diagnostic log");
         p("分享诊断日志", "Share diagnostic log");
-        p("单击药丸：按「手势与唤出」里的配置执行（默认展开当前卡片/快捷面板）\n双击药丸：默认锁屏，可在设置里改为快捷面板或无动作\n长按药丸：默认打开快捷面板（手电筒 / 勿扰 / 锁屏 / 计时）\n音乐卡：拖动进度条可跳转，点击左右键切歌，点左上角箭头收起", "Tap capsule: follows the Gestures & Triggers setting (default: expand current card / quick panel)\nDouble-tap capsule: lock screen by default; can be set to quick panel or no action\nLong-press capsule: opens the quick panel by default (flashlight / DND / lock / timer)\nMusic card: drag the progress bar to seek, tap prev/next to switch tracks, tap the top-left arrow to collapse");
+        p("单击胶囊：按「手势与唤出」里的配置执行（默认展开当前卡片/快捷面板）\n双击胶囊：默认锁屏，可在设置里改为快捷面板或无动作\n长按胶囊：默认打开快捷面板（手电筒 / 勿扰 / 锁屏 / 计时）\n音乐卡：拖动进度条可跳转，点击左右键切歌，点左上角箭头收起", "Tap capsule: follows the Gestures & Triggers setting (default: expand current card / quick panel)\nDouble-tap capsule: lock screen by default; can be set to quick panel or no action\nLong-press capsule: opens the quick panel by default (flashlight / DND / lock / timer)\nMusic card: drag the progress bar to seek, tap prev/next to switch tracks, tap the top-left arrow to collapse");
         p("开源许可", "Open-source licenses");
         p("MIT License · 基于 SmartIsland 改造，保留原作者版权声明", "MIT License · Modified from SmartIsland, original copyright retained");
         p("清除记录", "Clear record");
