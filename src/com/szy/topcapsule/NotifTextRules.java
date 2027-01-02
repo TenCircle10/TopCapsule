@@ -43,6 +43,56 @@ public final class NotifTextRules {
     public static final String[] KIND_NAMES = {
             "片段拼接", "包含关键词", "提取百分比", "提取多组设备电量", "提取传输速率", "原始正则"
     };
+    /** 图形化片段积木可选类型（与 tokenPattern 一一对应） */
+    public static final String[] TOKEN_TYPES = {
+            "文字", "数字", "名字", "百分比", "分隔符", "速率", "任意"
+    };
+
+    /** 每种片段积木的输入框提示 */
+    public static String tokenHint(String type) {
+        if ("文字".equals(type)) return "原样文字，如：剩余电量：";
+        if ("数字".equals(type)) return "字段名，如：电量";
+        if ("名字".equals(type)) return "字段名，如：设备名";
+        if ("百分比".equals(type)) return "字段名，如：电量";
+        if ("分隔符".equals(type)) return "分隔符，如：—";
+        if ("速率".equals(type)) return "字段名，如：速度";
+        return "字段名，如：内容";
+    }
+
+    /** 把语法文本解析成图形化积木列表（每项 {类型, 内容}）；未带类型前缀的行按「文字」处理 */
+    public static List<String[]> parseTokens(String syntax) {
+        List<String[]> out = new ArrayList<>();
+        if (syntax == null) return out;
+        for (String raw : syntax.split("\r?\n")) {
+            String line = raw.trim();
+            if (line.isEmpty() || line.startsWith("#")) continue;
+            int c = line.indexOf(':');
+            if (c >= 0) {
+                String type = line.substring(0, c).trim();
+                String val = line.substring(c + 1).trim();
+                boolean known = false;
+                for (String t : TOKEN_TYPES) if (t.equals(type)) { known = true; break; }
+                if (known) { out.add(new String[]{type, val}); continue; }
+            }
+            out.add(new String[]{"文字", line});
+        }
+        return out;
+    }
+
+    /** 积木列表还原成「类型:内容」语法文本（每块一行） */
+    public static String joinTokens(List<String[]> frags) {
+        StringBuilder sb = new StringBuilder();
+        if (frags == null) return "";
+        for (String[] f : frags) {
+            if (f == null) continue;
+            if (sb.length() > 0) sb.append("\n");
+            String type = f.length > 0 && f[0] != null ? f[0] : "文字";
+            String val = f.length > 1 && f[1] != null ? f[1].trim() : "";
+            sb.append(type).append(":").append(val);
+        }
+        return sb.toString();
+    }
+
     /** 片段语法按钮：类型名 → 插入模板 */
     public static final String[] TOKEN_BUTTONS = {
             "夹取文字", "夹取数字", "文字", "名字", "数字", "百分比", "分隔符", "速率", "任意"

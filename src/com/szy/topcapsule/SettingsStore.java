@@ -108,6 +108,13 @@ public class SettingsStore {
     public int satClick() { return SatelliteActions.clamp(sp.getInt("sat_click", SatelliteActions.ACT_SWAP)); }
     public int satDouble() { return SatelliteActions.clamp(sp.getInt("sat_double", SatelliteActions.ACT_NONE)); }
     public int satLong() { return SatelliteActions.clamp(sp.getInt("sat_long", SatelliteActions.ACT_OPEN_CARD)); }
+    /** 卫星球总开关与分来源开关（隐私绿点另有 privacy_dots 开关） */
+    public boolean satEnabled() { return sp.getBoolean("sat_enabled", true); }
+    public boolean satMusic()   { return sp.getBoolean("sat_music", true); }
+    public boolean satBt()      { return sp.getBoolean("sat_bt", true); }
+    public boolean satSync()    { return sp.getBoolean("sat_sync", true); }
+    /** 设置页按钮点击水波纹（涟漪）反馈 */
+    public boolean uiRipple()   { return sp.getBoolean("ui_ripple", true); }
 
     // ---------- 空闲小组件轮播 ----------
     public boolean idleShowUnread()  { return sp.getBoolean("idle_show_unread", false); }

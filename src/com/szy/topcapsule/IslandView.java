@@ -153,11 +153,10 @@ public class IslandView extends View implements IslandController.Host, Satellite
     /** 上一次 MOVE 的 X，用于计算有符号增量位移 */
     /** 跟手收拢到窄于阈值时的上浮渐隐进度 0~1 */
     /** 是否从胶囊两端起手：两端严格 1:1，中间侧先快追手再缓收 */
-    /** 双灵动岛：主岛 + 右侧小圆球；点击圆球左右槽位互换大小，中心位置不变 */
+    /** 双胶囊：左槽恒为卫星球内容、右槽恒为主胶囊内容；dualSwapped 只交换两槽大小（左胶囊 / 右卫星球） */
     private boolean dualSwapped = false;
     private float dualLeftCx = 0f, dualRightCx = 0f, dualFullW = 0f;
-    private float btBallCx = 0f, btBallCy = 0f, btBallD = 0f;
-    private boolean btBallVisible = false;
+    private float dualLeftW = 0f, dualRightW = 0f;
     private float dualDotD = dp(34f);
     /** 收起/展开动画进行中：直接由宽度 eng.wS 弹簧驱动卷轴开合，避免双弹簧叠加导致展不到目标宽度 */
     /** 手势状态：见 IslandGestures（解耦第 3 步） */
@@ -200,15 +199,20 @@ public class IslandView extends View implements IslandController.Host, Satellite
     private int lastMinute = -1;
     private float privDotCx = 0f, privDotCy = 0f, privDotD = 0f;
     private boolean privDotVisible = false;
-    /** 卫星球当前内容：1 隐私绿点 / 2 音乐封面 / 3 蓝牙电量 / 4 传输中 */
+    /** 卫星球当前内容：1 隐私绿点 / 2 音乐封面 / 3 蓝牙电量 / 4 传输中 / 5 第二路活动 / 6 空闲 / 7 圆点 */
     private static final int SAT_NONE = 0, SAT_PRIVACY = 1, SAT_MUSIC = 2,
-            SAT_BT = 3, SAT_SYNC = 4;
+            SAT_BT = 3, SAT_SYNC = 4, SAT_SECONDARY = 5, SAT_IDLE = 6, SAT_DOT = 7;
     private int satKind = SAT_NONE;
+    /** 上一帧是否存在副槽内容：用于快速消失/重现时复位换位状态 */
+    private boolean dualContentOn = false;
+    /** 卫星球消失淡出期间沿用的最后内容，避免淡出时突然变成圆点 */
+    private int satStateCache = IslandController.ST_NONE;
     private String audioRouteName = null;
     private long audioRouteAt = 0L;
     private final RectF seekHit = new RectF();
 
     private long satLastTapTime = 0L;
+    private float satLastTapX = 0f, satLastTapY = 0f;
     private int satTapState = IslandController.ST_NONE;
     private final Runnable satLongPressRun = new Runnable() {
         @Override public void run() {
@@ -217,7 +221,7 @@ public class IslandView extends View implements IslandController.Host, Satellite
         }
     };
     private final Runnable satSingleTapRun = new Runnable() {
-        @Override public void run() { runSatAction(st.satClick()); }
+        @Override public void run() { satLastTapTime = 0; runSatAction(st.satClick()); }
     };
     private void runSatAction(int act) {
         SatelliteActions.run(act, satTapState, this);
@@ -230,6 +234,7 @@ public class IslandView extends View implements IslandController.Host, Satellite
 
     /** 按卫星球内容打开对应展开卡 */
     private void openSatelliteCard(int state) {
+        if (state == IslandController.ST_NONE) { openQuick(); return; }
         if (state == IslandController.ST_PRIVACY) openPrivacy();
         else if (state == IslandController.ST_BT) openBt();
         else {
@@ -336,6 +341,22 @@ public class IslandView extends View implements IslandController.Host, Satellite
 
     private void tick(double dt) {
         eng.dualAbsorbS.setTarget(expanded && ctl.secondaryState != IslandController.ST_NONE ? 1f : 0f);
+        // 卫星球出现 → 从胶囊左端「分化」出来（satBirthS 0→1）；消失 → 缩回胶囊（1→0）
+        int kindNow = satelliteKind();
+        boolean dualOn = kindNow != SAT_NONE;
+        if (dualOn) {
+            // 内容重新出现（含消失淡出未完成又重现）：复位换位，保证「分化」始终从左侧长出
+            if (!dualContentOn) { dualSwapped = false; eng.dualSwapS.jumpTo(0f); }
+            satKind = kindNow; satStateCache = satelliteState();
+            eng.satBirthS.setTarget(1f);
+        } else {
+            ui.removeCallbacks(satSingleTapRun);
+            ui.removeCallbacks(satLongPressRun);
+            // 卫星球消失：若正处换位态，先平滑换回（左胶囊缩回卫星球、右球长回主胶囊），再缩回胶囊
+            if (dualSwapped) { dualSwapped = false; eng.dualSwapS.retarget(0f, -0.35); }
+            eng.satBirthS.setTarget(eng.dualSwapS.position <= 0.02f ? 0f : 1f);
+        }
+        dualContentOn = dualOn;
         boolean moving = eng.step(dt);
         float waveTarget = (ctl.playing || seekDrag) ? 1f : 0f;
         float waveK = 1f - (float) Math.exp(-dt / 0.22);
@@ -519,10 +540,10 @@ public class IslandView extends View implements IslandController.Host, Satellite
      */
     private void syncTouchArea() {
         float alpha = clamp01((float) eng.aS.position);
-        // 双岛：热区覆盖主胶囊与小圆球，点圆球可横向互换
-        if (!expanded && (ctl.secondaryState != IslandController.ST_NONE || hasSatellite()) && alpha > 0.06f) {
-            float le = dualLeftCx - dualFullW / 2f - dp(10);
-            float re = dualRightCx + dualFullW / 2f + dp(10);
+        // 双胶囊：热区严格贴合当前两槽的实际边界（不再用整条胶囊宽度外扩）
+        if (!expanded && dualFullW > 0f && (hasSatellite() || eng.satBirthS.position > 0.01f) && alpha > 0.06f) {
+            float le = Math.min(dualLeftCx - dualLeftW / 2f, dualRightCx - dualRightW / 2f) - dp(12);
+            float re = Math.max(dualLeftCx + dualLeftW / 2f, dualRightCx + dualRightW / 2f) + dp(12);
             float th = Math.max(curH + dp(32), dp(60));
             if (le >= re || !visibleTarget()) {
                 whost.onContentFrame(0f, 0f, 0f, 0f);
@@ -982,35 +1003,14 @@ public class IslandView extends View implements IslandController.Host, Satellite
         bgKey = key;
         bgKeyH = hh;
         float top = pillTop, bottom = pillTop + Math.max(1f, hh);
-        switch (theme) {
-            case SettingsStore.THEME_LIGHT:
-                bgPaint.setShader(null);
-                bgPaint.setColor(0xFFFBFBFE);
-                break;
-            case SettingsStore.THEME_GLASS:
-                // 毛玻璃：偏冷的深蓝灰半透明渐变，参考 HyperOS 深色磨砂面板
-                bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
-                        new int[]{0xD92A3442, 0xB8141A24}, null, Shader.TileMode.CLAMP));
-                break;
-            case SettingsStore.THEME_LIQUID:
-                // 液态玻璃：高通透冰蓝灰，配合流动高光、边缘折射与色散
-                bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
-                        new int[]{0x9E465C7A, 0x6E16202F}, null, Shader.TileMode.CLAMP));
-                break;
-            case SettingsStore.THEME_OLED:
-                // OLED 纯黑：纯黑底省电
-                bgPaint.setShader(null);
-                bgPaint.setColor(0xFF000000);
-                break;
-            case SettingsStore.THEME_ART:
-                bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
-                        new int[]{mix(accent, 0xFF1C1C22, 0.52f), mix(accent, 0xFF060608, 0.86f)},
-                        null, Shader.TileMode.CLAMP));
-                break;
-            default:
-                bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
-                        new int[]{0xFF17171C, 0xFF060608}, null, Shader.TileMode.CLAMP));
-                break;
+        int fillTop = IslandStyle.fillTop(theme, accent);
+        int fillBot = IslandStyle.fillBottom(theme, accent);
+        bgPaint.setShader(null);
+        if (IslandStyle.isSolid(theme)) {
+            bgPaint.setColor(fillTop);
+        } else {
+            bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
+                    new int[]{fillTop, fillBot}, null, Shader.TileMode.CLAMP));
         }
     }
 
@@ -1091,7 +1091,7 @@ public class IslandView extends View implements IslandController.Host, Satellite
 
     private void drawFrame(Canvas canvas) {
         if (!appAllowed()) return;   // 黑名单应用立即隐藏，不等弹簧淡出
-        if (!expanded && (ctl.secondaryState != IslandController.ST_NONE || hasSatellite())) {
+        if (!expanded && (hasSatellite() || eng.satBirthS.position > 0.01f)) {
             drawDualIslands(canvas);
             return;
         }
@@ -1106,44 +1106,101 @@ public class IslandView extends View implements IslandController.Host, Satellite
     }
 
     /**
-     * 双胶囊：左槽初始为卫星球、右槽初始为主胶囊，整组以挖孔/屏宽视觉中心居中。
-     * 点击卫星球后它就地横向展开成左胶囊，原右胶囊同步缩成右卫星球；槽位左右不变，
-     * 点屏幕其他地方归位。弹簧 eng.dualSwapS 驱动换位，全程连续。
+     * 双胶囊布局（全程连续形变）：
+     *  - 左槽恒为卫星球内容、右槽恒为主胶囊内容；dualSwapped 只交换两槽大小（左胶囊 / 右卫星球）。
+     *  - 出现/消失走 eng.satBirthS：卫星球从胶囊左端背后「分化」出来，收回时缩回胶囊里。
+     *  - 换位走 eng.dualSwapS：两槽宽度同步横向形变（圆 ↔ 胶囊），球图标与胶囊内容交叉淡化。
+     *  - 光学居中偏移随换位角余弦连续过渡，不再在 0.5 处瞬跳。
+     *  - 卫星球直径严格等于胶囊当前渲染高度，不额外放大。
      */
     private void drawDualIslands(Canvas canvas) {
+        resolveTheme();
         float shrink = gs.swipeActive ? Math.max(0.02f, 1f - gs.swipeProgress) : 1f;
         float fullW = Math.max(idleW(), curW) * shrink;
-        float ballD = curH * shrink;              // 与胶囊厚度完全一致
+        float squish = gs.swipeActive ? 1f + 0.12f * gs.swipeProgress * (1f - 0.35f * gs.swipeProgress) : 1f;
+        float bs = clamp01((float) eng.bumpS.position);
+        float hVis = curH * squish * Math.max(0.85f, bs);
+        float ballD = hVis;                       // 直径与胶囊渲染高度完全一致
         float gap = dp(8) * shrink;
-        float total = ballD + gap + fullW;
-        float p01 = clamp01((float) eng.dualSwapS.position);
-        // 光学居中：胶囊比卫星球重，整组朝卫星球所在一侧小幅偏移（默认 4dp，可调）
-        float bias = dp(st.opticalBiasDp()) * (p01 < 0.5f ? -1f : 1f);
+        float b = clamp01((float) eng.satBirthS.position);
+        float p = clamp01((float) eng.dualSwapS.position);
+        // 光学居中：胶囊视觉更重，整组朝「卫星球所在一侧」偏移；方向随换位连续翻转
+        float bias = -dp(st.opticalBiasDp()) * b * (float) Math.cos(Math.PI * p);
+        float total = fullW + b * (ballD + gap);
         float anchor = centerXFor(total) + bias;
+        float wl = ballD + (fullW - ballD) * p;
+        float wr = fullW + (ballD - fullW) * p;
         float cxl = anchor - total / 2f + ballD / 2f;
         float cxr = anchor + total / 2f - fullW / 2f;
-        dualLeftCx = cxl; dualRightCx = cxr; dualFullW = fullW; dualDotD = ballD;
-        float mid = (float) Math.sin(Math.PI * p01);
-        float wl = ballD + (fullW - ballD) * p01;
-        float wr = fullW + (ballD - fullW) * p01;
+        dualLeftCx = cxl; dualRightCx = cxr; dualFullW = fullW;
+        dualDotD = ballD;
+        dualLeftW = b < 0.999f ? Math.max(dp(2f), ballD * b) : wl;
+        dualRightW = wr;
         float overall = clamp01((float) eng.aS.position);
         if (overall <= 0.004f) return;
-        float cy = pillTop + curH / 2f;           // 竖直中心与胶囊平齐
-        float sq = 1f + 0.10f * mid;
-        int leftState = ctl.secondaryState != IslandController.ST_NONE
-                ? ctl.secondaryState : satelliteState();
-        if (wl > ballD * 1.6f) {
-            drawOneIsland(canvas, leftState, overall, wl * sq, cxl);
-        } else {
-            drawSatelliteOrb(canvas, cxl, cy, ballD * (1f + 0.18f * mid), leftState, overall);
-            btBallCx = cxl; btBallCy = cy; btBallD = ballD; btBallVisible = true;
+        float cy = pillTop + hVis / 2f;
+        int kindNow = satelliteKind();
+        int leftKind = kindNow != SAT_NONE ? kindNow : satKind;
+        int leftState = kindNow != SAT_NONE ? satelliteState() : satStateCache;
+        if (leftKind == SAT_NONE) { leftKind = SAT_DOT; leftState = IslandController.ST_NONE; }
+
+        // 分化 / 收回阶段：左小球从胶囊左端背后长出，主胶囊在右；完全收回后由单胶囊接管
+        if (b < 0.999f) {
+            if (b > 0.001f) {
+                drawSatelliteOrb(canvas, cxl, cy, Math.max(dp(2f), ballD * b),
+                        leftKind, overall * clamp01(b * 1.6f));
+            }
+            drawOneIslandSaved(canvas, ctl.state, overall, 1f, fullW, cxr);
+            return;
         }
-        if (wr > ballD * 1.6f) {
-            drawOneIsland(canvas, ctl.state, overall, wr * sq, cxr);
+        int rightKind = orbKindForState(ctl.state);
+        if (p < 0.001f) {
+            drawSatelliteOrb(canvas, cxl, cy, ballD, leftKind, overall);
+            drawOneIslandSaved(canvas, ctl.state, overall, 1f, fullW, cxr);
+        } else if (p > 0.999f) {
+            drawOneIslandSaved(canvas, leftState, overall, 1f, fullW, cxl);
+            drawSatelliteOrb(canvas, cxr, cy, ballD, rightKind, overall);
         } else {
-            drawSatelliteOrb(canvas, cxr, cy, ballD * (1f + 0.18f * mid), ctl.state, overall);
-            btBallCx = cxr; btBallCy = cy; btBallD = ballD; btBallVisible = true;
+            drawMorphSlot(canvas, cxl, wl, leftState, leftKind, overall, ballD, fullW, cy);
+            drawMorphSlot(canvas, cxr, wr, ctl.state, rightKind, overall, ballD, fullW, cy);
         }
+    }
+
+    /** 主胶囊内容缩成卫星球时对应的图标类型 */
+    private int orbKindForState(int state) {
+        if (state == IslandController.ST_MUSIC) return SAT_MUSIC;
+        if (state == IslandController.ST_BT) return SAT_BT;
+        if (state == IslandController.ST_PRIVACY) return SAT_PRIVACY;
+        if (state == IslandController.ST_NONE) return SAT_IDLE;
+        if (state == IslandController.ST_NOTIF) return SAT_SYNC;
+        return SAT_DOT;
+    }
+
+    /** 换位中间态：槽宽在球径与胶囊宽之间连续形变，球图标与胶囊内容交叉淡入淡出 */
+    private void drawMorphSlot(Canvas canvas, float cx, float w, int state, int kind,
+                               float overall, float ballD, float fullW, float cy) {
+        float n = clamp01((w - ballD) / Math.max(1f, fullW - ballD));
+        float capA = smooth01((n - 0.22f) / 0.5f);
+        drawOneIslandSaved(canvas, state, overall, capA, w, cx);
+        if (capA < 0.999f) {
+            int save = canvas.save();
+            float rr = ballD / 2f;
+            canvas.clipRect(cx - rr, cy - rr, cx + rr, cy + rr);
+            drawOrbGlyph(canvas, cx, cy, ballD, kind, overall * (1f - capA));
+            canvas.restoreToCount(save);
+        }
+    }
+
+    private static float smooth01(float x) {
+        float t = clamp01(x);
+        return t * t * (3f - 2f * t);
+    }
+
+    /** 调用单胶囊绘制但保存/恢复共享布局字段，避免双槽互相覆盖 curW / pillCx */
+    private void drawOneIslandSaved(Canvas canvas, int s, float overall, float contentA, float w, float cx) {
+        float saveW = curW, saveCx = pillCx;
+        drawOneIsland(canvas, s, overall, contentA, w, cx);
+        curW = saveW; pillCx = saveCx;
     }
 
     private void drawPrivDot(Canvas c, float cx, float cy, float d, int color, float a) {
@@ -1216,72 +1273,142 @@ public class IslandView extends View implements IslandController.Host, Satellite
         startLoop();
     }
 
-    /** 当前是否存在可见卫星球（优先级：隐私绿点 > 音乐封面 > 蓝牙电量 > Syncthing 传输） */
+    /** 当前是否存在可见卫星球（优先级见 satelliteKind，且已与主胶囊去重） */
     private boolean hasSatellite() { return satelliteKind() != SAT_NONE; }
 
-    private int satelliteKind() {
-        if (st.privacyDots() && (PrivacyMonitor.micActive() || PrivacyMonitor.cameraActive())) {
-            return SAT_PRIVACY;
+    /** 主胶囊当前是否正在显示音乐（用于卫星球去重，避免胶囊与卫星球同为音乐） */
+    private boolean mainShowsMusic() {
+        if (ctl.state == IslandController.ST_MUSIC) return true;
+        if (ctl.state == IslandController.ST_NONE) {
+            boolean recent = ctl.notifTitle != null && st.notifEnabled() && appAllowed()
+                    && System.currentTimeMillis() - ctl.notifAt < 12000L;
+            return !recent && ctl.playing && ctl.trackTitle != null;
         }
-        if (ctl.playing && ctl.trackTitle != null) return SAT_MUSIC;
-        if (BtDevices.hasAny()) return SAT_BT;
-        if ("com.github.catfriend1.syncthingandroid".equals(ctl.notifPkg)
-                && System.currentTimeMillis() - ctl.notifAt < 10000L) return SAT_SYNC;
+        return false;
+    }
+
+    /**
+     * 卫星球内容优先级：隐私绿点 > 第二路活动（通知/计时）> 音乐封面 > 蓝牙电量 > Syncthing 传输。
+     * 主胶囊已经显示同源内容时跳过该候选；总开关 satEnabled 关闭时一律不显示。
+     */
+    private int satelliteKind() {
+        if (!st.satEnabled()) return SAT_NONE;
+        if (st.privacyDots() && (PrivacyMonitor.micActive() || PrivacyMonitor.cameraActive()))
+            return SAT_PRIVACY;
+        if (ctl.secondaryState != IslandController.ST_NONE && ctl.state == IslandController.ST_MUSIC)
+            return SAT_SECONDARY;
+        if (st.satMusic() && ctl.playing && ctl.trackTitle != null && !mainShowsMusic())
+            return SAT_MUSIC;
+        if (st.satBt() && BtDevices.hasAny() && ctl.state != IslandController.ST_BT)
+            return SAT_BT;
+        if (st.satSync() && "com.github.catfriend1.syncthingandroid".equals(ctl.notifPkg)
+                && System.currentTimeMillis() - ctl.notifAt < 10000L
+                && ctl.state != IslandController.ST_NOTIF)
+            return SAT_SYNC;
         return SAT_NONE;
     }
 
     private int satelliteState() {
         switch (satelliteKind()) {
-            case SAT_PRIVACY: return IslandController.ST_PRIVACY;
-            case SAT_MUSIC:   return IslandController.ST_MUSIC;
-            case SAT_BT:      return IslandController.ST_BT;
-            case SAT_SYNC:    return IslandController.ST_NOTIF;
-            default:          return IslandController.ST_NONE;
+            case SAT_PRIVACY:   return IslandController.ST_PRIVACY;
+            case SAT_SECONDARY: return ctl.secondaryState;
+            case SAT_MUSIC:     return IslandController.ST_MUSIC;
+            case SAT_BT:        return IslandController.ST_BT;
+            case SAT_SYNC:      return IslandController.ST_NOTIF;
+            default:            return IslandController.ST_NONE;
         }
     }
 
-    /** 卫星球外观：黑色圆底 + 细灰描边，内容按状态绘制；直径严格等于胶囊高度 */
-    private void drawSatelliteOrb(Canvas c, float cx, float cy, float d, int state, float overall) {
-        float pulse = 1f;
-        if (state == IslandController.ST_PRIVACY && st.privacyPulse()) {
-            float sv = (float) (0.5 + 0.5 * Math.sin(frameClock / 1000.0 * 3.2));
-            pulse = 0.86f + 0.22f * sv;
-            overall *= (0.68f + 0.32f * sv);
-        }
-        p.setShader(null);
-        p.setStyle(Paint.Style.FILL);
-        p.setColor(0xFF0B0B0F);
-        p.setAlpha((int) (248 * overall));
-        c.drawCircle(cx, cy, d / 2f, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1f, dp(1f)));
-        p.setColor(0x6EFFFFFF);
-        p.setAlpha((int) (215 * overall));
-        c.drawCircle(cx, cy, d / 2f, p);
-        p.setStyle(Paint.Style.FILL);
-        p.setAlpha(255);
+    /** 卫星球：底色跟随主题材质（IslandStyle），内容按 kind 绘制；直径严格等于胶囊渲染高度 */
+    private void drawSatelliteOrb(Canvas c, float cx, float cy, float d, int kind, float overall) {
+        if (d <= 1f || overall <= 0.004f) return;
+        drawOrbSurface(c, cx, cy, d, overall);
+        drawOrbGlyph(c, cx, cy, d, kind, overall);
+    }
 
-        if (state == IslandController.ST_PRIVACY) {
+    /** 圆底材质：与胶囊底共用 IslandStyle 色板 + 同一套毛玻璃 / 液态玻璃绘制函数 */
+    private void drawOrbSurface(Canvas c, float cx, float cy, float d, float overall) {
+        float r = d / 2f;
+        tmp.set(cx - r, cy - r, cx + r, cy + r);
+        path.reset();
+        path.addCircle(cx, cy, r, Path.Direction.CW);
+        float saveR = curR;
+        curR = r;
+        float alpha = clamp01(overall) * clamp01(st.bgAlpha());
+        int top = IslandStyle.fillTop(theme, ctl.accentColor);
+        int bot = IslandStyle.fillBottom(theme, ctl.accentColor);
+        bgPaint.setShader(null);
+        if (IslandStyle.isSolid(theme)) {
+            bgPaint.setColor(top);
+        } else {
+            bgPaint.setShader(new LinearGradient(0, cy - r, 0, cy + r,
+                    new int[]{top, bot}, null, Shader.TileMode.CLAMP));
+        }
+        bgPaint.setAlpha((int) (255 * alpha));
+        c.drawPath(path, bgPaint);
+        bgPaint.setShader(null);
+        bgPaint.setAlpha(255);
+
+        int glass = IslandStyle.glassOf(theme);
+        if (glass == SettingsStore.THEME_GLASS) drawGlassSheen(c, tmp, overall);
+        else if (glass == SettingsStore.THEME_LIQUID) drawLiquidGlass(c, tmp, overall);
+
+        hairPaint.setStyle(Paint.Style.STROKE);
+        hairPaint.setStrokeWidth(Math.max(1f, dp(theme == SettingsStore.THEME_LIGHT ? 0.8f : 1.0f)));
+        hairPaint.setColor(colHair);
+        hairPaint.setAlpha((int) (Color.alpha(colHair) * clamp01(overall)));
+        c.drawPath(path, hairPaint);
+        hairPaint.setStyle(Paint.Style.FILL);
+        curR = saveR;
+    }
+
+    /** 球内图标内容（不含底） */
+    private void drawOrbGlyph(Canvas c, float cx, float cy, float d, int kind, float overall) {
+        if (kind == SAT_PRIVACY) {
+            float pulse = 1f;
+            if (st.privacyPulse()) {
+                float sv = (float) (0.5 + 0.5 * Math.sin(frameClock / 1000.0 * 3.2));
+                pulse = 0.86f + 0.22f * sv;
+                overall *= (0.68f + 0.32f * sv);
+            }
             drawPrivDot(c, cx, cy, d * 0.34f * pulse, 0xFF34C759, overall);
-        } else if (state == IslandController.ST_MUSIC) {
+        } else if (kind == SAT_MUSIC) {
             Bitmap art = ctl.albumArt != null ? ctl.albumArt : baseCover();
             if (art != null && !art.isRecycled() && art.getWidth() > 0) {
-                float inset = d * 0.10f;
+                float inset = Math.max(dp(1f), d * 0.10f);
                 tmp.set(cx - d / 2f + inset, cy - d / 2f + inset,
                         cx + d / 2f - inset, cy + d / 2f - inset);
                 drawBitmapCropped(c, art, tmp, tmp.width() / 2f, overall);
             } else {
                 drawIcon(c, ICON_HEADSET, cx, cy, d * 0.45f, 0xFF34C759, overall);
             }
-        } else if (state == IslandController.ST_BT) {
+        } else if (kind == SAT_BT) {
             java.util.List<BtDevices.Dev> ds = BtDevices.devices();
             int lv = ds.isEmpty() ? -1 : ds.get(0).level;
             drawBatteryIcon(c, cx, cy, d * 0.52f, lv >= 0 ? lv : 50, false, overall);
-        } else if ("com.github.catfriend1.syncthingandroid".equals(ctl.notifPkg)) {
-            drawIcon(c, ICON_LYRICS, cx, cy, d * 0.48f, onMusic(), overall);
+        } else if (kind == SAT_SYNC) {
+            drawIcon(c, ICON_LYRICS, cx, cy, d * 0.48f, isLightTheme() ? colText : onMusic(), overall);
+        } else if (kind == SAT_IDLE) {
+            drawClockGlyph(c, cx, cy, d * 0.42f, isLightTheme() ? 0xFF0B0B0F : 0xFFFFFFFF, overall);
         } else {
             drawSatelliteDot(c, cx, cy, d * 0.30f, accentUi, overall);
         }
+    }
+
+    /** 简洁时钟图标：圆环 + 时针分针（空闲主胶囊缩成卫星球时使用） */
+    private void drawClockGlyph(Canvas c, float cx, float cy, float s, int color, float a) {
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.2f, s * 0.13f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(color);
+        p.setAlpha((int) (255 * clamp01(a)));
+        c.drawCircle(cx, cy, s * 0.52f, p);
+        c.drawLine(cx, cy, cx, cy - s * 0.30f, p);
+        c.drawLine(cx, cy, cx + s * 0.24f, cy + s * 0.10f, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+        p.setAlpha(255);
     }
 
     private void drawSatelliteDot(Canvas c, float cx, float cy, float d, int color, float a) {
@@ -1299,9 +1426,25 @@ public class IslandView extends View implements IslandController.Host, Satellite
         p.setAlpha(255);
     }
 
+    /** 卫星球（较小槽）命中判定：按两槽实际宽度与球半径，不跨到胶囊上 */
+    private boolean hitOrb(float x, float y) {
+        if (expanded) return false;
+        float cy = pillTop + curH / 2f;
+        if (Math.abs(y - cy) > dualDotD * 0.62f) return false;
+        if (dualLeftW < dualDotD * 1.45f && Math.abs(x - dualLeftCx) < dualDotD * 0.62f) return true;
+        if (dualRightW < dualDotD * 1.45f && Math.abs(x - dualRightCx) < dualDotD * 0.62f) return true;
+        return false;
+    }
+
+    /** 卫星球当前承载的内容状态：未换位＝卫星球内容；已换位（球在右）＝原主胶囊内容 */
+    private int orbContentState() {
+        if (dualSwapped) return ctl.state;
+        return satelliteState();
+    }
+
     private void toggleDualSwap() {
         dualSwapped = !dualSwapped;
-        eng.dualSwapS.retarget(dualSwapped ? 1f : 0f, dualSwapped ? 0.55 : -0.55);
+        eng.dualSwapS.retarget(dualSwapped ? 1f : 0f, dualSwapped ? 0.35 : -0.35);
         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         startLoop();
         invalidate();
@@ -1309,9 +1452,14 @@ public class IslandView extends View implements IslandController.Host, Satellite
 
     /** 绘制单个胶囊（单岛与双岛槽位复用） */
     private void drawOneIsland(Canvas canvas, int s, float overall, float w0, float cx0) {
+        drawOneIsland(canvas, s, overall, 1f, w0, cx0);
+    }
+
+    /** contentA：内容层额外淡入淡出系数（双胶囊换位中间态交叉淡化用；底不受影响） */
+    private void drawOneIsland(Canvas canvas, int s, float overall, float contentA, float w0, float cx0) {
         resolveTheme();
         float reveal = gs.swipeActive ? Math.max(0.02f, 1f - gs.swipeProgress) : 1f;
-        float a = clamp01((float) eng.cS.position);
+        float a = clamp01((float) eng.cS.position) * clamp01(contentA);
         if (swipeHidden && gs.swipeActive) {
             overall = Math.max(overall, reveal);
             a = Math.max(a, reveal);
@@ -1706,7 +1854,27 @@ public class IslandView extends View implements IslandController.Host, Satellite
         if (tw > maxTw) tw = Math.max(dp(12), maxTw);
         float total = iw + tw;
         float x0 = pillCx - total / 2f;
-        drawNotifIcon(c, x0 + d / 2f, cy, d, a);
+        float icx = x0 + d / 2f;
+        // 进度类型：在应用图标外圈画一枚按百分比取弧长的圆环
+        if (ctl.notifPercent >= 0) {
+            int pct = Math.max(0, Math.min(100, ctl.notifPercent));
+            float pr = d / 2f + dp(3.2f * hs);
+            p.setShader(null);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeWidth(Math.max(dp(1.6f), dp(2.2f * hs)));
+            p.setColor(colTrack);
+            p.setAlpha((int) (255 * a));
+            c.drawCircle(icx, cy, pr, p);
+            p.setColor(accentUi);
+            p.setAlpha((int) (255 * a));
+            hpArc.set(icx - pr, cy - pr, icx + pr, cy + pr);
+            if (pct > 0) c.drawArc(hpArc, -90f, 360f * pct / 100f, false, p);
+            p.setStrokeCap(Paint.Cap.BUTT);
+            p.setStyle(Paint.Style.FILL);
+            p.setAlpha(255);
+        }
+        drawNotifIcon(c, icx, cy, d, a);
         text(c, title, x0 + iw, cy, sp, colText, true, Paint.Align.LEFT, a, tw + dp(2));
     }
 
@@ -1930,9 +2098,32 @@ public class IslandView extends View implements IslandController.Host, Satellite
             case IslandController.ST_NOTIF: {
                 float iy = top + dp(24);
                 float d = dp(26);
+                float pctRingW = ctl.notifPercent >= 0 ? dp(34) : 0f;
                 drawNotifIcon(c, left + pad + d / 2f, iy, d, a);
                 text(c, ctl.notifApp == null ? tr("通知") : ctl.notifApp, left + pad + d + dp(9), iy,
-                        11f, colSub, false, Paint.Align.LEFT, a, w - 2 * pad - d - dp(12));
+                        11f, colSub, false, Paint.Align.LEFT, a, w - 2 * pad - d - dp(12) - pctRingW);
+                // 进度类型：右上角使用按百分比取弧长的圆弧环替代线性进度条
+                if (ctl.notifPercent >= 0) {
+                    int pct = Math.max(0, Math.min(100, ctl.notifPercent));
+                    float rd = dp(26);
+                    float rcx = left + w - pad - rd / 2f;
+                    float rr = rd / 2f - dp(2.2f);
+                    p.setShader(null);
+                    p.setStyle(Paint.Style.STROKE);
+                    p.setStrokeCap(Paint.Cap.ROUND);
+                    p.setStrokeWidth(dp(3f));
+                    p.setColor(colTrack);
+                    p.setAlpha((int) (255 * a));
+                    c.drawCircle(rcx, iy, rr, p);
+                    p.setColor(accentUi);
+                    p.setAlpha((int) (255 * a));
+                    hpArc.set(rcx - rr, iy - rr, rcx + rr, iy + rr);
+                    if (pct > 0) c.drawArc(hpArc, -90f, 360f * pct / 100f, false, p);
+                    p.setStrokeCap(Paint.Cap.BUTT);
+                    p.setStyle(Paint.Style.FILL);
+                    p.setAlpha(255);
+                    text(c, pct + "%", rcx, iy, 8f, colText, true, Paint.Align.CENTER, a, rd);
+                }
 
                 text(c, ctl.notifTitle == null ? "" : ctl.notifTitle, left + pad, top + dp(58),
                         st.notifTitleSp(), colText, true, Paint.Align.LEFT, a, w - 2 * pad);
@@ -1953,22 +2144,6 @@ public class IslandView extends View implements IslandController.Host, Satellite
                 c.clipRect(0, 0, availW, (int) dp(31));
                 sl.draw(c);
                 c.restore();
-
-                // 小米超级岛焦点通知解析出的进度条
-                if (ctl.notifPercent >= 0) {
-                    float py2 = top + dp(112);
-                    setFill(colTrack, a);
-                    c.drawRoundRect(left + pad, py2, left + w - pad, py2 + dp(3), dp(1.5f), dp(1.5f), p);
-                    p.setShader(null);
-                    p.setColor(accentUi);
-                    p.setAlpha((int) (255 * a));
-                    c.drawRoundRect(left + pad, py2,
-                            left + pad + (w - 2 * pad) * ctl.notifPercent / 100f, py2 + dp(3),
-                            dp(1.5f), dp(1.5f), p);
-                    p.setAlpha(255);
-                    text(c, ctl.notifPercent + "%", left + w - pad, py2 + dp(14), 9.5f, colSub,
-                            false, Paint.Align.RIGHT, a, dp(60));
-                }
 
                 float by = top + h - dp(28);
                 Notification.Action[] acts = ctl.notifActions;
@@ -3365,27 +3540,24 @@ public class IslandView extends View implements IslandController.Host, Satellite
     @Override public boolean onTouchEvent(MotionEvent ev) {
         float x = ev.getX(), y = ev.getY();
         if (ev.getActionMasked() == MotionEvent.ACTION_OUTSIDE) {
-            if (!expanded && dualSwapped && (ctl.secondaryState != IslandController.ST_NONE || hasSatellite())) {
-                toggleDualSwap();   // 点屏幕其他地方：小圆球归位、原胶囊恢复
+            if (!expanded && dualSwapped && hasSatellite()) {
+                toggleDualSwap();   // 点屏幕其他地方：卫星球归位、原胶囊恢复
             } else if (expanded) collapse();
             return false;
         }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 gs.beginPoint(x, y);
-                if (!expanded && (ctl.secondaryState != IslandController.ST_NONE || hasSatellite())) {
-                    float p = clamp01((float) eng.dualSwapS.position);
-                    float dotX = p < 0.5f ? dualLeftCx : dualRightCx;
-                    if (Math.abs(x - dotX) < dualDotD * 0.8f
-                            && Math.abs(y - (pillTop + curH / 2f)) < dualDotD * 0.9f) {
-                        gs.dotTap = true;
-                        satTapState = p < 0.5f
-                                ? (ctl.secondaryState != IslandController.ST_NONE
-                                    ? ctl.secondaryState : satelliteState())
-                                : ctl.state;
-                        ui.postDelayed(satLongPressRun, 460);
-                        return true;
-                    }
+                // 根因修复：卫星球分支提前 return 不经过 beginRest，旧的 longPressFired 会残留，
+                // 导致长按过一次之后所有卫星球单击都被当成「长按后抬起」而失效。
+                gs.longPressFired = false;
+                ui.removeCallbacks(satLongPressRun);
+                ui.removeCallbacks(satSingleTapRun);
+                if (!expanded && hasSatellite() && eng.satBirthS.position > 0.5f && hitOrb(x, y)) {
+                    gs.dotTap = true;
+                    satTapState = orbContentState();
+                    ui.postDelayed(satLongPressRun, 460);
+                    return true;
                 }
                 gs.beginRest(ev);
                 ui.removeCallbacks(armDragRun);
@@ -3448,6 +3620,14 @@ public class IslandView extends View implements IslandController.Host, Satellite
                     gs.gestureMoved = true;
                     ui.removeCallbacks(longPressRun);
                     if (!gs.dragArmed) ui.removeCallbacks(armDragRun);  // 必须静止按住 1.1s 才武装拖动
+                }
+                if (gs.dotTap) {
+                    // 卫星球上只认点击 / 长按：拖动超过阈值就取消点击并吞掉手势（横滑卫星球不响应）
+                    if (Math.abs(mdx) > dp(10) || Math.abs(mdy) > dp(10)) {
+                        gs.dotTap = false;
+                        ui.removeCallbacks(satLongPressRun);
+                    }
+                    return true;
                 }
                 boolean upEnabled = st.gestureSwipeUp() != 4
                         || (expanded && st.gestureExpandedSwipeUp() != 5);
@@ -3579,15 +3759,21 @@ public class IslandView extends View implements IslandController.Host, Satellite
                     ui.removeCallbacks(satLongPressRun);
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP && !gs.longPressFired) {
                         long now = android.os.SystemClock.uptimeMillis();
-                        if (GestureMath.isDoubleTap(now, satLastTapTime,
-                                x - lastTapX, y - lastTapY, dp(30))) {
+                        boolean dbl = st.satDouble() != SatelliteActions.ACT_NONE
+                                && GestureMath.isDoubleTap(now, satLastTapTime,
+                                x - satLastTapX, y - satLastTapY, dp(30));
+                        if (dbl) {
                             ui.removeCallbacks(satSingleTapRun);
                             satLastTapTime = 0;
                             runSatAction(st.satDouble());
+                        } else if (st.satDouble() == SatelliteActions.ACT_NONE) {
+                            // 未配置双击动作：单击零延迟立即响应
+                            satLastTapTime = 0;
+                            runSatAction(st.satClick());
                         } else {
                             satLastTapTime = now;
-                            lastTapX = x; lastTapY = y;
-                            ui.postDelayed(satSingleTapRun, 300);
+                            satLastTapX = x; satLastTapY = y;
+                            ui.postDelayed(satSingleTapRun, 280);
                         }
                     }
                     return true;
@@ -3645,7 +3831,7 @@ public class IslandView extends View implements IslandController.Host, Satellite
                                     + (curW - lastCollapsedW) * (1f - p)));
                             collapse(false);
                             eng.wS.kick(-Math.min(700f, Math.max(0f, inwardV)));
-                        } else if (ctl.secondaryState != IslandController.ST_NONE || hasSatellite()) {
+                        } else if (hasSatellite()) {
                             // 有卫星球时横滑主胶囊：卫星球顺势成为新胶囊、原胶囊缩成卫星球，不收起
                             toggleDualSwap();
                         } else {
@@ -3775,12 +3961,20 @@ public class IslandView extends View implements IslandController.Host, Satellite
         else expand();
     }
 
+    /** 当前胶囊默认唤出：换位后左胶囊承载卫星球内容，展开它对应的卡；否则按主胶囊默认 */
+    private void doCapsuleDefault() {
+        // 换位动画进行中忽略单击，避免误开与当前所见不一致的卡片
+        if (!expanded && hasSatellite() && !eng.dualSwapS.isSettled()) return;
+        if (!expanded && dualSwapped && hasSatellite()) openSatelliteCard(satelliteState());
+        else defaultEmerge();
+    }
+
     /** 单击胶囊动作：0 默认 1 快捷面板 2 锁屏 3 无动作 */
     private void doClickAction() {
         int act = st.gestureClick();
         if (act == 1) openQuick();
         else if (act == 2) IslandActions.lockScreen();
-        else if (act != 3) defaultEmerge();
+        else if (act != 3) doCapsuleDefault();
     }
 
     /** 折叠态上滑动作：0 收起隐藏 1 快捷面板 2 打开当前应用 3 锁屏 4 无动作 */
@@ -3820,12 +4014,14 @@ public class IslandView extends View implements IslandController.Host, Satellite
         int act = st.gestureLong();
         if (act == 1) openQuick();
         else if (act == 2) IslandActions.lockScreen();
-        else if (act != 3) defaultEmerge();
+        else if (act != 3) doCapsuleDefault();
     }
 
     // ================= 对外 =================
 
     public void expand() {
+        ui.removeCallbacks(satSingleTapRun);
+        ui.removeCallbacks(satLongPressRun);
         eng.beginOpen();
         IslandActions.cancelTransientRestore();
         if (ctl.state == IslandController.ST_NONE) ctl.setState(IslandController.ST_QUICK, 0);
@@ -3850,7 +4046,10 @@ public class IslandView extends View implements IslandController.Host, Satellite
         if (s == IslandController.ST_CHARGING) {
             // 有音乐时充电卡只是“盖一下”，收起后回音乐岛；没音乐就保持常驻小胶囊
             if (IslandActions.baseState() == IslandController.ST_MUSIC) IslandActions.restoreBase();
-        } else if (s != IslandController.ST_MUSIC && s != IslandController.ST_TIMER) {
+        } else if (s == IslandController.ST_TIMER) {
+            // 音乐播放时计时器作为第二路活动卫星球，从卫星球打开的计时卡收起后应回到音乐胶囊
+            if (IslandActions.baseState() == IslandController.ST_MUSIC) IslandActions.restoreBase();
+        } else if (s != IslandController.ST_MUSIC) {
             IslandActions.restoreBase();
         }
         retargetAll();

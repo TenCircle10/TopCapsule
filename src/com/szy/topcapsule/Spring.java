@@ -14,6 +14,9 @@ public class Spring {
     public double damping = 24.0;
     /** 初速度加成，用于入场弹跳 */
     public double initialVelocity = 0.0;
+    /** 收敛阈值：位移与速度足够小即判定静止并吸附到目标（默认面向像素级弹簧） */
+    public double settleEps = 0.35;
+    public double settleVel = 12.0;
 
     private boolean settled = true;
 
@@ -53,7 +56,7 @@ public class Spring {
             velocity += f * h;
             position += velocity * h;
         }
-        if (Math.abs(position - target) < 0.35 && Math.abs(velocity) < 12.0) {
+        if (Math.abs(position - target) < settleEps && Math.abs(velocity) < settleVel) {
             position = target; velocity = 0; settled = true;
         }
         return settled;

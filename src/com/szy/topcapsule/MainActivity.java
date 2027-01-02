@@ -232,6 +232,45 @@ public class MainActivity extends Activity {
         return d;
     }
 
+    /** 可点击控件的圆角底：开启「按钮点击水波纹」时叠加涟漪反馈，否则保持纯圆角底 */
+    private android.graphics.drawable.Drawable pressableBg(int color, float radiusDp) {
+        GradientDrawable g = round(color, radiusDp);
+        if (!st.uiRipple()) return g;
+        return new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(isDark() ? 0x40FFFFFF : 0x22000000),
+                g, null);
+    }
+
+    /** 片段积木行的小方形按钮（上移 / 下移 / 删除） */
+    private TextView iconBtn(String label, View.OnClickListener click) {
+        TextView tv = text(label, 12.5f, LABEL, true);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(0, 0, 0, 0);
+        tv.setBackground(pressableBg(isDark() ? 0x14FFFFFF : 0x0D000000, 8));
+        tv.setOnClickListener(click);
+        int sz = dp(30);
+        tv.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
+        return tv;
+    }
+
+    /** 保存图形化片段积木列表到规则语法并落盘 */
+    private void saveTokenFrags(NotifTextRules.Rule r, List<NotifTextRules.Rule> rules,
+                                List<String[]> frags) {
+        r.syntax = NotifTextRules.joinTokens(frags);
+        draftSyntax = r.syntax;
+        ruleSave(rules);
+    }
+
+    /** 向积木列表追加若干「类型, 内容」块并重建编辑区 */
+    private void appendFrags(NotifTextRules.Rule r, List<NotifTextRules.Rule> rules,
+                             List<String[]> frags, String... typeVals) {
+        for (int i = 0; i + 1 < typeVals.length; i += 2) {
+            frags.add(new String[]{typeVals[i], typeVals[i + 1]});
+        }
+        saveTokenFrags(r, rules, frags);
+        rebuild();
+    }
+
     private TextView text(String s, float sp, int color, boolean bold) {
         TextView tv = new TextView(this);
         tv.setText(Loc.t(this, s));
@@ -302,9 +341,11 @@ public class MainActivity extends Activity {
         }
         if (click != null) {
             r.setOnClickListener(click);
-            TypedValue tv = new TypedValue();
-            if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
-                r.setBackgroundResource(tv.resourceId);
+            if (st.uiRipple()) {
+                TypedValue tv = new TypedValue();
+                if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+                    r.setBackgroundResource(tv.resourceId);
+                }
             }
         }
         card.addView(r);
@@ -800,6 +841,16 @@ public class MainActivity extends Activity {
                 valueText(expandedColorName()), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickExpandedColor(); }
                 });
+        addRow(look, "启用卫星球", "总开关；关闭后胶囊不再分化出卫星球，保持单岛居中",
+                iosSwitch("sat_enabled", true), null);
+        addRow(look, "卫星球：音乐封面", "仅当主胶囊未在显示音乐时，用卫星球展示专辑封面",
+                iosSwitch("sat_music", true), null);
+        addRow(look, "卫星球：蓝牙电量", "已连接耳机 / 手写笔的电量",
+                iosSwitch("sat_bt", true), null);
+        addRow(look, "卫星球：传输中", "Syncthing 传输时显示卫星球",
+                iosSwitch("sat_sync", true), null);
+        addRow(look, "按钮点击水波纹", "设置页与规则编辑按钮按下时显示涟漪反馈",
+                iosSwitch("ui_ripple", true), null);
         addSliderRow(look, "卫星球视觉重心微调", "optical_bias_dp", 0, 10, "dp");
         addRow(look, "展开背景", "仅影响展开后的卡片，收起态仍用主题胶囊底",
                 valueText(panelBgName()), new View.OnClickListener() {
@@ -897,28 +948,6 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) {
                         pickSingle("长按胶囊", longOpts, Math.min(Math.max(st.gestureLong(), 0), 3),
                                 new int[]{0, 1, 2, 3}, "gesture_long");
-                    }
-                });
-        // 卫星球三项手势可各自自定义（默认：单击换位、双击无动作、长按打开对应展开卡）
-        addRow(gesture, "卫星球单击", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satClick()]),
-                chevron(), new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        pickSingle("卫星球单击", SatelliteActions.NAMES, st.satClick(),
-                                new int[]{0, 1, 2, 3, 4}, "sat_click");
-                    }
-                });
-        addRow(gesture, "卫星球双击", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satDouble()]),
-                chevron(), new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        pickSingle("卫星球双击", SatelliteActions.NAMES, st.satDouble(),
-                                new int[]{0, 1, 2, 3, 4}, "sat_double");
-                    }
-                });
-        addRow(gesture, "卫星球长按", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satLong()]),
-                chevron(), new View.OnClickListener() {
-                    @Override public void onClick(View v) {
-                        pickSingle("卫星球长按", SatelliteActions.NAMES, st.satLong(),
-                                new int[]{0, 1, 2, 3, 4}, "sat_long");
                     }
                 });
         // 卫星球三项手势可各自自定义（默认：单击换位、双击无动作、长按打开对应展开卡）
@@ -1561,7 +1590,7 @@ public class MainActivity extends Activity {
     private TextView chip(String label, boolean selected, View.OnClickListener click) {
         TextView tv = text(label, 12.5f, selected ? 0xFFFFFFFF : LABEL, selected);
         tv.setPadding(dp(11), dp(6), dp(11), dp(6));
-        tv.setBackground(round(selected ? BLUE : FIELD, 9));
+        tv.setBackground(pressableBg(selected ? BLUE : FIELD, 9));
         tv.setOnClickListener(click);
         return tv;
     }
@@ -1620,7 +1649,7 @@ public class MainActivity extends Activity {
 
             TextView on = text(r.enabled ? "开" : "关", 12f, r.enabled ? BLUE : SECONDARY, true);
             on.setPadding(dp(9), dp(5), dp(9), dp(5));
-            on.setBackground(round(r.enabled ? (isDark() ? 0x22374D : 0xE8F1FF) : FIELD, 8));
+            on.setBackground(pressableBg(r.enabled ? (isDark() ? 0x22374D : 0xE8F1FF) : FIELD, 8));
             on.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     r.enabled = !r.enabled; ruleSave(rules); rebuild();
@@ -1678,6 +1707,7 @@ public class MainActivity extends Activity {
                                  final NotifTextRules.Rule r) {
         header(root, "编辑规则 · " + r.label);
         LinearLayout ed = card(root);
+        final Runnable[] refresh = new Runnable[1];
         ed.addView(fieldBox("规则名称", r.label, false));
         final EditText nameEt = (EditText) ed.getChildAt(ed.getChildCount() - 1);
         nameEt.addTextChangedListener(new android.text.TextWatcher() {
@@ -1725,31 +1755,141 @@ public class MainActivity extends Activity {
         }
 
         if (r.kind == NotifTextRules.KIND_TOKENS) {
-            note(ed, "零正则门槛：每行写一个片段「类型:内容」，点下方按钮自动插入。\n"
-                    + "例：要取「剩余电量：6,630 mAh」里的数字，写「文字:剩余电量：」「数字:电量」「文字:mAh」，"
-                    + "即只取夹在这两段文字中间的内容；完全不用写正则符号。");
-            ed.addView(fieldBox("每行一个片段，例如：文字:剩余电量：\n数字:电量\n文字:mAh",
-                    r.syntax.isEmpty() ? draftSyntax : r.syntax, true));
-            final EditText synEt = (EditText) ed.getChildAt(ed.getChildCount() - 1);
-            synEt.addTextChangedListener(new android.text.TextWatcher() {
-                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
-                    r.syntax = s.toString(); draftSyntax = r.syntax; ruleSave(rules);
+            note(ed, "图形化片段积木（类图形化编程）：按顺序搭一块块「类型 + 内容」积木，自动拼成提取链。\n"
+                    + "例：取「剩余电量：6,630 mAh」里的数字，搭三块：文字[剩余电量：] → 数字[电量] → 文字[mAh]，"
+                    + "只取夹在两段文字中间的内容，全程不用写正则符号。");
+            final List<String[]> frags = NotifTextRules.parseTokens(
+                    r.syntax.isEmpty() ? draftSyntax : r.syntax);
+            LinearLayout fragBox = new LinearLayout(this);
+            fragBox.setOrientation(LinearLayout.VERTICAL);
+            fragBox.setPadding(dp(16), dp(6), dp(16), dp(2));
+            ed.addView(fragBox);
+            if (frags.isEmpty()) {
+                note(ed, "还没有积木，点下方「＋文字」「＋夹取数字」等添加。");
+            }
+            for (int i = 0; i < frags.size(); i++) {
+                final int idx = i;
+                final String[] frag = frags.get(i);
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                rlp.setMargins(0, dp(4), 0, dp(4));
+                row.setLayoutParams(rlp);
+                row.setPadding(dp(8), dp(6), dp(8), dp(6));
+                row.setBackground(pressableBg(FIELD, 12));
+
+                TextView num = text(String.valueOf(i + 1), 11f, SECONDARY, true);
+                num.setMinWidth(dp(14));
+                row.addView(num);
+
+                TextView typeTv = text(frag[0] + " ▾", 12f, 0xFFFFFFFF, true);
+                typeTv.setPadding(dp(8), dp(5), dp(8), dp(5));
+                typeTv.setBackground(pressableBg(BLUE, 8));
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tlp.setMargins(dp(6), 0, dp(6), 0);
+                typeTv.setLayoutParams(tlp);
+                typeTv.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        final String[] types = NotifTextRules.TOKEN_TYPES;
+                        int cur = 0;
+                        for (int k = 0; k < types.length; k++) if (types[k].equals(frag[0])) cur = k;
+                        dialog()
+                                .setTitle(Loc.t(MainActivity.this, "片段类型"))
+                                .setSingleChoiceItems(types, cur, new DialogInterface.OnClickListener() {
+                                    @Override public void onClick(DialogInterface d, int which) {
+                                        d.dismiss();
+                                        if (!types[which].equals(frag[0])) {
+                                            frag[0] = types[which];
+                                            saveTokenFrags(r, rules, frags);
+                                            rebuild();
+                                        }
+                                    }
+                                })
+                                .setNegativeButton(Loc.t(MainActivity.this, "取消"), null)
+                                .show();
+                    }
+                });
+                row.addView(typeTv);
+
+                final EditText et = new EditText(this);
+                et.setHint(Loc.t(this, NotifTextRules.tokenHint(frag[0])));
+                et.setText(frag[1]);
+                et.setTextSize(13f);
+                et.setTextColor(LABEL);
+                et.setHintTextColor(SECONDARY);
+                et.setSingleLine(true);
+                et.setPadding(dp(8), dp(6), dp(8), dp(6));
+                et.setBackground(round(isDark() ? 0x14FFFFFF : 0x0D000000, 8));
+                et.addTextChangedListener(new android.text.TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                    @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+                    @Override public void afterTextChanged(android.text.Editable s) {
+                        String v = s.toString();
+                        if (!v.equals(frag[1])) {
+                            frag[1] = v;
+                            saveTokenFrags(r, rules, frags);
+                            if (refresh[0] != null) refresh[0].run();
+                        }
+                    }
+                });
+                row.addView(et, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                row.addView(iconBtn("↑", new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (idx <= 0) return;
+                        java.util.Collections.swap(frags, idx, idx - 1);
+                        saveTokenFrags(r, rules, frags);
+                        rebuild();
+                    }
+                }));
+                row.addView(iconBtn("↓", new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (idx >= frags.size() - 1) return;
+                        java.util.Collections.swap(frags, idx, idx + 1);
+                        saveTokenFrags(r, rules, frags);
+                        rebuild();
+                    }
+                }));
+                row.addView(iconBtn("×", new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        frags.remove(idx);
+                        saveTokenFrags(r, rules, frags);
+                        rebuild();
+                    }
+                }));
+                fragBox.addView(row);
+            }
+
+            android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+            hs.setHorizontalScrollBarEnabled(false);
+            LinearLayout tokRow = new LinearLayout(this);
+            tokRow.setOrientation(LinearLayout.HORIZONTAL);
+            tokRow.setGravity(Gravity.CENTER_VERTICAL);
+            tokRow.setPadding(dp(12), dp(6), dp(12), dp(6));
+            hs.addView(tokRow);
+            ed.addView(hs);
+            tokRow.addView(chip("＋夹取文字", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    appendFrags(r, rules, frags, "文字", "前缀", "名字", "目标", "文字", "后缀");
                 }
-                @Override public void afterTextChanged(android.text.Editable s) {}
-            });
-            LinearLayout tokRow = chipRow(ed);
-            for (int k = 0; k < NotifTextRules.TOKEN_BUTTONS.length; k++) {
-                final String tpl = NotifTextRules.TOKEN_HINTS[k];
-                tokRow.addView(chip("＋" + NotifTextRules.TOKEN_BUTTONS[k], false,
-                        new View.OnClickListener() {
-                            @Override public void onClick(View v) {
-                                String cur = synEt.getText().toString();
-                                String next = cur.isEmpty() ? tpl : cur + "\n" + tpl;
-                                synEt.setText(next);
-                                synEt.setSelection(next.length());
-                            }
-                        }));
+            }));
+            tokRow.addView(chip("＋夹取数字", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    appendFrags(r, rules, frags, "文字", "前缀", "数字", "目标", "文字", "后缀");
+                }
+            }));
+            final String[] addTypes = {"文字", "数字", "名字", "百分比", "分隔符", "速率", "任意"};
+            final String[] addDefs = {"文本", "数字", "名称", "百分比", "—", "速度", "内容"};
+            for (int k = 0; k < addTypes.length; k++) {
+                final String t = addTypes[k], d = addDefs[k];
+                tokRow.addView(chip("＋" + t, false, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        appendFrags(r, rules, frags, t, d);
+                    }
+                }));
             }
         }
 
@@ -1795,9 +1935,6 @@ public class MainActivity extends Activity {
         final TextView regexView = text("", 11f, SECONDARY, false);
         regexView.setPadding(dp(16), dp(6), dp(16), dp(6));
         regexView.setTextIsSelectable(true);
-        String gen = NotifTextRules.buildRegex(r);
-        String err = NotifTextRules.validate(r);
-        regexView.setText("生成正则：" + (gen == null ? "（未就绪：" + err + "）" : gen));
         ed.addView(regexView);
 
         note(ed, "实时预览：粘贴真实通知文本（标题 + 正文），即时查看捕获结果");
@@ -1808,16 +1945,15 @@ public class MainActivity extends Activity {
         resultTv.setPadding(dp(16), dp(8), dp(16), dp(12));
         resultTv.setLineSpacing(dp(3), 1f);
         ed.addView(resultTv);
-        android.text.TextWatcher prevWatcher = new android.text.TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(android.text.Editable s) {
-                draftPreview = s.toString();
+        final Runnable doRefresh = new Runnable() {
+            @Override public void run() {
+                String gen = NotifTextRules.buildRegex(r);
+                String err = NotifTextRules.validate(r);
+                regexView.setText("生成正则：" + (gen == null ? "（未就绪：" + err + "）" : gen));
                 java.util.List<NotifTextRules.Result> hits = NotifTextRules.matchAll(
                         java.util.Collections.singletonList(r), r.pkg, "", draftPreview);
-                String e = NotifTextRules.validate(r);
                 StringBuilder sb = new StringBuilder();
-                if (e != null) sb.append("规则未就绪：").append(e);
+                if (err != null) sb.append("规则未就绪：").append(err);
                 else if (hits.isEmpty()) sb.append("未命中 —— 可换匹配方式或补关键词");
                 else {
                     NotifTextRules.Result x = hits.get(0);
@@ -1833,8 +1969,16 @@ public class MainActivity extends Activity {
                 resultTv.setText(sb.toString());
             }
         };
-        prevEt.addTextChangedListener(prevWatcher);
-        prevWatcher.afterTextChanged(prevEt.getText());
+        refresh[0] = doRefresh;
+        prevEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                draftPreview = s.toString();
+                doRefresh.run();
+            }
+        });
+        doRefresh.run();
 
         LinearLayout prevBtns = chipRow(ed);
         prevBtns.addView(chip("载入最近通知", false, new View.OnClickListener() {

@@ -18,6 +18,8 @@ final class MotionEngine {
     final Spring dualSwapS = new Spring(0f);
     /** 双岛小球被展开卡片吸附的进度 0~1 */
     final Spring dualAbsorbS = new Spring(0f);
+    /** 卫星球「从胶囊里分化出来」的进度 0~1（0＝尚未出现，1＝完全体） */
+    final Spring satBirthS = new Spring(0f);
 
     private final SettingsStore st;
 
@@ -27,6 +29,12 @@ final class MotionEngine {
         bumpS.stiffness = 400; bumpS.damping = 22;     // ζ≈0.55，整体挤压回弹
         dualSwapS.stiffness = 320; dualSwapS.damping = 24;
         dualAbsorbS.stiffness = 260; dualAbsorbS.damping = 24;
+        satBirthS.stiffness = 300; satBirthS.damping = 26;
+        // 0~1 归一化进度弹簧：收敛阈值必须按比例缩小，否则会在 0.65 处瞬跳到 1，
+        // 换位 / 分化 / 吸附动画末尾都会「咔」地跳一下（切换不顺滑的根因之一）。
+        dualSwapS.settleEps = 0.002; dualSwapS.settleVel = 0.03;
+        dualAbsorbS.settleEps = 0.002; dualAbsorbS.settleVel = 0.03;
+        satBirthS.settleEps = 0.002; satBirthS.settleVel = 0.03;
         apply(MotionSpec.open(st.motionStyle()));
     }
 
@@ -64,6 +72,7 @@ final class MotionEngine {
         moving |= !bumpS.step(dt);
         moving |= !dualSwapS.step(dt);
         moving |= !dualAbsorbS.step(dt);
+        moving |= !satBirthS.step(dt);
         return moving;
     }
 }
