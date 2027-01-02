@@ -36,7 +36,7 @@ import java.util.List;
  *
  * 设计要点
  *  - 所有文本走 fontMetrics 居中基线，不再用 "+4dp" 之类的手工偏移，杜绝字偏移；
- *  - 收起态内容按“图标+文字”整组水平居中，而不是从药丸左边缘起排；
+ *  - 收起态内容按“图标+文字”整组水平居中，而不是从胶囊左边缘起排；
  *  - 五种外观：深色 / 浅色 / 毛玻璃 / 跟随封面 / 液态玻璃；
  *  - 音乐卡片含封面、标题、歌手、可拖动进度条、标准三键控制。
  */
@@ -457,7 +457,7 @@ public class IslandView extends View implements IslandController.Host {
     }
 
     /**
-     * 药丸中心（绘制窗口坐标）：按目标内容宽度夹取，保证内容不出屏幕。
+     * 胶囊中心（绘制窗口坐标）：按目标内容宽度夹取，保证内容不出屏幕。
      * 空闲胶囊较窄，因此横向可移动范围明显更大；展开成卡片时由 eng.xS 弹簧平滑归位。
      */
     private float centerXFor(float contentW) {
@@ -861,7 +861,7 @@ public class IslandView extends View implements IslandController.Host {
         accentUi = st.accentForApp(ctl.foregroundPkg);
     }
 
-    /** 药丸底色（含渐变）。缓存 shader，按主题/主色/高度失效。 */
+    /** 胶囊底色（含渐变）。缓存 shader，按主题/主色/高度失效。 */
     private Bitmap coverBmp;
     private int coverBmpKey = -1;
 
@@ -1589,7 +1589,7 @@ public class IslandView extends View implements IslandController.Host {
                     text(c, clockLabel(), pillCx, cy, st.idleClockSp() * hs, colText, true,
                             Paint.Align.CENTER, a, Math.max(dp(20), curW - dp(16)));
                 }
-                break; // 未开启时钟且没有任何内容时：空药丸
+                break; // 未开启时钟且没有任何内容时：空胶囊
             }
         }
     }

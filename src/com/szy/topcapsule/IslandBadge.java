@@ -8,7 +8,7 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 
-/** 应用图标徽标：黑色圆角方块 + 白色药丸 + 橙色指示点 */
+/** 应用图标徽标：黑色圆角方块 + 白色胶囊 + 橙色指示点 */
 public class IslandBadge extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
@@ -26,7 +26,7 @@ public class IslandBadge extends View {
         p.setColor(0x14FFFFFF);
         r.set(w * 0.10f, h * 0.08f, w * 0.90f, h * 0.46f);
         c.drawRoundRect(r, rad * 0.8f, rad * 0.8f, p);
-        // 药丸
+        // 胶囊
         float pw = w * 0.58f, ph = h * 0.20f;
         float pl = (w - pw) / 2f, pt = (h - ph) / 2f;
         p.setColor(Color.WHITE);
