@@ -102,6 +102,12 @@ public class SettingsStore {
     public int expandedBgColor()   { return sp.getInt("expanded_bg_color", 0); }
     /** 展开卡材质覆盖：0 跟随主题 / 1 毛玻璃 / 2 液态玻璃 */
     public int expandedGlassMode() { return clampInt(sp.getInt("expanded_glass_mode", 0), 0, 2); }
+    /** 卫星球视觉重心微调（dp）：整组朝卫星球一侧小幅偏移，抵消胶囊的视觉重量 */
+    public float opticalBiasDp() { return clamp(sp.getFloat("optical_bias_dp", 4f), 0f, 10f); }
+    /** 卫星球单击 / 双击 / 长按动作（见 SatelliteActions） */
+    public int satClick() { return SatelliteActions.clamp(sp.getInt("sat_click", SatelliteActions.ACT_SWAP)); }
+    public int satDouble() { return SatelliteActions.clamp(sp.getInt("sat_double", SatelliteActions.ACT_NONE)); }
+    public int satLong() { return SatelliteActions.clamp(sp.getInt("sat_long", SatelliteActions.ACT_OPEN_CARD)); }
 
     // ---------- 空闲小组件轮播 ----------
     public boolean idleShowUnread()  { return sp.getBoolean("idle_show_unread", false); }

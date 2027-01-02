@@ -2,7 +2,7 @@
 
 一个运行在 Android 8.0+（API 26）的顶部胶囊悬浮窗应用：在状态栏居中挖孔区域绘制胶囊，呈现通知、媒体播放、计时器、电池/耳机/手电筒状态、快捷操作面板与空闲时钟。基于 MIT 协议的开源项目 **SmartIsland** 改造，使用独立包名 `com.szy.topcapsule`、自有应用名与原创素材，由独立密钥签名。
 
-> 当前版本：`1.8.3`（versionCode 33），targetSdk 32。
+> 当前版本：`1.8.4`（versionCode 34），targetSdk 32。
 
 ## 与原项目相比的改动
 
@@ -178,7 +178,7 @@
 | **卫星球优先级** | 隐私绿点 > 音乐封面 > 蓝牙电量 > Syncthing 传输中，同一时刻只显示一个；展开 / 隐藏 / 熄屏 / 屏蔽应用内不显示 | — |
 | **双胶囊** | 左右两个槽位的双胶囊形态 | 双岛 |
 
-## 1.8.3 零正则片段语法、平滑过渡与根因修复
+## 1.8.4 零正则片段语法、平滑过渡与根因修复
 
 - **零正则片段语法**：新建规则默认「片段拼接」，每行写「类型:内容」，按钮一键插入「夹取文字 / 夹取数字 / 文字 / 名字 / 数字 / 百分比 / 分隔符 / 速率 / 任意」，底层自动生成安全正则；可精确提取夹在指定文字之间的目标内容
 - **精确包名预置**：UniBattery `com.unibattery`（兼容「联想手写笔 — 96%」单设备）、Syncthing `com.github.catfriend1.syncthingandroid`（仅传输中命中，空闲态不显示）
@@ -222,7 +222,7 @@
 bash build.sh --clean --check
 ```
 
-- 产物：`build/TopCapsule-1.8.3.apk`；发布时上传 GitHub Release，并同步到本机分发目录 `D:\szy\TemporarySend\APK安装包\`（先备份核验后删除旧 TopCapsule 包再放新包，此为固定流程）
+- 产物：`build/TopCapsule-1.8.4.apk`；发布时上传 GitHub Release，并同步到本机分发目录 `D:\szy\TemporarySend\APK安装包\`（先备份核验后删除旧 TopCapsule 包再放新包，此为固定流程）
 - 首次构建会在 `build/keys/topcapsule.jks` 生成独立密钥库（密码默认 `topcapsule`，可用 `KEYSTORE_PASS` 覆盖）；请妥善保管，后续升级需使用同一密钥。
 - `--check` 会打印 badging 权限清单与签名校验结果；不加 `--clean` 为增量（当前脚本增量模式仅提示）。
 - 可通过 `JDK_HOME`、`ANDROID_SDK_ROOT` 覆盖工具路径。

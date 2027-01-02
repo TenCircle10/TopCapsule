@@ -800,6 +800,7 @@ public class MainActivity extends Activity {
                 valueText(expandedColorName()), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickExpandedColor(); }
                 });
+        addSliderRow(look, "卫星球视觉重心微调", "optical_bias_dp", 0, 10, "dp");
         addRow(look, "展开背景", "仅影响展开后的卡片，收起态仍用主题胶囊底",
                 valueText(panelBgName()), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickPanelBg(); }
@@ -896,6 +897,50 @@ public class MainActivity extends Activity {
                     @Override public void onClick(View v) {
                         pickSingle("长按胶囊", longOpts, Math.min(Math.max(st.gestureLong(), 0), 3),
                                 new int[]{0, 1, 2, 3}, "gesture_long");
+                    }
+                });
+        // 卫星球三项手势可各自自定义（默认：单击换位、双击无动作、长按打开对应展开卡）
+        addRow(gesture, "卫星球单击", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satClick()]),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        pickSingle("卫星球单击", SatelliteActions.NAMES, st.satClick(),
+                                new int[]{0, 1, 2, 3, 4}, "sat_click");
+                    }
+                });
+        addRow(gesture, "卫星球双击", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satDouble()]),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        pickSingle("卫星球双击", SatelliteActions.NAMES, st.satDouble(),
+                                new int[]{0, 1, 2, 3, 4}, "sat_double");
+                    }
+                });
+        addRow(gesture, "卫星球长按", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satLong()]),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        pickSingle("卫星球长按", SatelliteActions.NAMES, st.satLong(),
+                                new int[]{0, 1, 2, 3, 4}, "sat_long");
+                    }
+                });
+        // 卫星球三项手势可各自自定义（默认：单击换位、双击无动作、长按打开对应展开卡）
+        addRow(gesture, "卫星球单击", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satClick()]),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        pickSingle("卫星球单击", SatelliteActions.NAMES, st.satClick(),
+                                new int[]{0, 1, 2, 3, 4}, "sat_click");
+                    }
+                });
+        addRow(gesture, "卫星球双击", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satDouble()]),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        pickSingle("卫星球双击", SatelliteActions.NAMES, st.satDouble(),
+                                new int[]{0, 1, 2, 3, 4}, "sat_double");
+                    }
+                });
+        addRow(gesture, "卫星球长按", Loc.fmt(this, "当前：%s", SatelliteActions.NAMES[st.satLong()]),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        pickSingle("卫星球长按", SatelliteActions.NAMES, st.satLong(),
+                                new int[]{0, 1, 2, 3, 4}, "sat_long");
                     }
                 });
         final String[] upOpts = {"收起隐藏胶囊", "打开快捷面板", "打开当前应用", "锁屏", "无动作"};
