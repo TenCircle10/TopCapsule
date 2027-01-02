@@ -136,6 +136,21 @@ public class MainActivity extends Activity {
     private TextView permSummary;
     /** 设置页调色板：解析逻辑见 AppPalette（解耦第 6 步） */
     private AppPalette pal;
+    /** 设置页 UI 组件工厂（解耦第 11 步：SettingsUi） */
+    private final SettingsUi ui = new SettingsUi(new SettingsUi.Host() {
+        @Override public Context ctx() { return MainActivity.this; }
+        @Override public int dp(float v) { return MainActivity.this.dp(v); }
+        @Override public boolean dark() { return isDark(); }
+        @Override public int cCanvas() { return CANVAS; }
+        @Override public int cCard() { return CARD; }
+        @Override public int cLabel() { return LABEL; }
+        @Override public int cSecondary() { return SECONDARY; }
+        @Override public int cField() { return FIELD; }
+        @Override public int cSeparator() { return SEPARATOR; }
+        @Override public void registerSetting(String title, String subtitle, View view) {
+            MainActivity.this.registerSetting(title, subtitle, view);
+        }
+    });
 
     private boolean wideLayout() {
         return getResources().getDisplayMetrics().widthPixels
@@ -243,18 +258,12 @@ public class MainActivity extends Activity {
     private boolean isDark() { return pal != null && pal.dark; }
 
     private GradientDrawable round(int color, float radiusDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radiusDp));
-        return d;
+        return ui.round(color, radiusDp);
     }
 
     /** 可点击控件的圆角底：设置页自身保持系统涟漪反馈；「胶囊按钮水波纹」开关只控制胶囊内控件 */
     private android.graphics.drawable.Drawable pressableBg(int color, float radiusDp) {
-        GradientDrawable g = round(color, radiusDp);
-        return new android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(isDark() ? 0x40FFFFFF : 0x22000000),
-                g, null);
+        return ui.pressableBg(color, radiusDp);
     }
 
     /** 记录一条可搜索设置项（锚点 → 视图，供搜索跳转定位） */
@@ -268,14 +277,7 @@ public class MainActivity extends Activity {
 
     /** 片段积木行的小方形按钮（上移 / 下移 / 删除） */
     private TextView iconBtn(String label, View.OnClickListener click) {
-        TextView tv = text(label, 12.5f, LABEL, true);
-        tv.setGravity(Gravity.CENTER);
-        tv.setPadding(0, 0, 0, 0);
-        tv.setBackground(pressableBg(isDark() ? 0x14FFFFFF : 0x0D000000, 8));
-        tv.setOnClickListener(click);
-        int sz = dp(30);
-        tv.setLayoutParams(new LinearLayout.LayoutParams(sz, sz));
-        return tv;
+        return ui.iconBtn(label, click);
     }
 
     /** 保存图形化片段积木列表到规则语法并落盘 */
@@ -297,91 +299,28 @@ public class MainActivity extends Activity {
     }
 
     private TextView text(String s, float sp, int color, boolean bold) {
-        TextView tv = new TextView(this);
-        tv.setText(Loc.t(this, s));
-        tv.setTextSize(sp);
-        tv.setTextColor(color);
-        if (bold) tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        return tv;
+        return ui.text(s, sp, color, bold);
     }
 
     private TextView header(LinearLayout parent, String title) {
-        TextView tv = text(title, 12.5f, SECONDARY, false);
-        tv.setPadding(dp(22), dp(18), dp(16), dp(6));
-        parent.addView(tv);
-        registerSetting(title, "", tv);
-        return tv;
+        return ui.sectionHeader(parent, title);
     }
 
     private LinearLayout card(LinearLayout parent) {
-        LinearLayout c = new LinearLayout(this);
-        c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(CARD, 16));
-        c.setClipToOutline(true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(12), 0, dp(12), 0);
-        c.setLayoutParams(lp);
-        parent.addView(c);
-        return c;
+        return ui.card(parent);
     }
 
     private void sep(LinearLayout card) {
-        if (card.getChildCount() == 0) return;
-        View v = new View(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 1);
-        lp.setMargins(dp(16), 0, 0, 0);
-        v.setLayoutParams(lp);
-        v.setBackgroundColor(SEPARATOR);
-        card.addView(v);
+        ui.sep(card);
     }
 
     private LinearLayout addRow(LinearLayout card, String title, String subtitle,
                                 View trailing, View.OnClickListener click) {
-        sep(card);
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setMinimumHeight(dp(56));
-        r.setPadding(dp(16), dp(11), dp(16), dp(11));
-
-        LinearLayout col = new LinearLayout(this);
-        col.setOrientation(LinearLayout.VERTICAL);
-        col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        col.addView(text(title, 15f, LABEL, false));
-        if (subtitle != null && !subtitle.isEmpty()) {
-            TextView s = text(subtitle, 11.5f, SECONDARY, false);
-            s.setPadding(0, dp(2), 0, 0);
-            s.setLineSpacing(dp(2), 1f);
-            col.addView(s);
-        }
-        r.addView(col);
-
-        if (trailing != null) {
-            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tp.setMargins(dp(12), 0, 0, 0);
-            trailing.setLayoutParams(tp);
-            r.addView(trailing);
-        }
-        if (click != null) {
-            r.setOnClickListener(click);
-            TypedValue tv = new TypedValue();
-            if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
-                r.setBackgroundResource(tv.resourceId);
-            }
-        }
-        card.addView(r);
-        registerSetting(title, subtitle, r);
-        return r;
+        return ui.row(card, title, subtitle, trailing, click);
     }
 
     private void note(LinearLayout card, String msg) {
-        TextView tv = text(msg, 11f, SECONDARY, false);
-        tv.setPadding(dp(16), dp(10), dp(16), dp(14));
-        tv.setLineSpacing(dp(3), 1f);
-        card.addView(tv);
+        ui.note(card, msg);
     }
 
     private boolean isPercentKey(String key) {
@@ -520,11 +459,11 @@ public class MainActivity extends Activity {
     }
 
     private View chevron() {
-        return text("›", 18f, 0xFFC4C4C8, false);
+        return ui.chevron();
     }
 
     private View valueText(String s) {
-        return text(s, 13f, SECONDARY, false);
+        return ui.valueText(s);
     }
 
     // ================= 页面 =================
@@ -545,8 +484,8 @@ public class MainActivity extends Activity {
         sv.addView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView title = text("顶栏胶囊", 32f, LABEL, true);
-        title.setPadding(dp(20), dp(12), dp(20), dp(2));
+        TextView title = text("顶栏胶囊", 34f, LABEL, true);
+        title.setPadding(dp(20), dp(8), dp(20), dp(0));
         root.addView(title);
         LinearLayout titleRow = new LinearLayout(this);
         titleRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -572,14 +511,14 @@ public class MainActivity extends Activity {
         // ---------- Hero ----------
         FrameLayout hero = new FrameLayout(this);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(220));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(196));
         hlp.setMargins(dp(16), 0, dp(16), 0);
         hero.setLayoutParams(hlp);
-        hero.setBackground(round(0xFF15151B, 20));
+        hero.setBackground(round(0xFF15151B, 22));
         hero.setClipToOutline(true);
 
         RoundedImageView bg = new RoundedImageView(this);
-        bg.setRadiusDp(20);
+        bg.setRadiusDp(22);
         bg.setAnchorY(0.04f);
         try { bg.setImageResourceFull(R.drawable.base_cover); } catch (Throwable ignored) {}
         hero.addView(bg, new FrameLayout.LayoutParams(
@@ -1514,11 +1453,11 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(14), dp(8), dp(14), dp(8));
-        TextView back = text("‹ 返回", 15f, BLUE, true);
-        back.setPadding(dp(4), dp(6), dp(12), dp(6));
+        bar.setPadding(dp(16), dp(10), dp(16), dp(4));
+        TextView back = text("‹", 30f, BLUE, false);
+        back.setPadding(dp(2), 0, dp(8), dp(3));
         bar.addView(back);
-        TextView t = text(pageTitle(page), 17f, LABEL, true);
+        TextView t = text(pageTitle(page), 24f, LABEL, true);
         t.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(t);
         bar.setOnClickListener(new View.OnClickListener() {
@@ -2119,6 +2058,22 @@ public class MainActivity extends Activity {
                 + "无线调试开启后同局域网设备可调试本机，用完请在系统设置中关闭。");
     }
 
+    /** 主菜单入口行：彩色圆角徽章 + 页面标题 + 一句话描述 + chevron；首行可带运行状态摘要 */
+    private LinearLayout addMenuEntry(LinearLayout card, final String key, int color, String glyph,
+                                      String desc, boolean withPermSummary) {
+        LinearLayout row = ui.iconRow(card, color, glyph, pageTitle(key), desc, chevron(),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { navigate(key); }
+                });
+        if (withPermSummary) {
+            permSummary = text("", 12f, SECONDARY, false);
+            permSummary.setPadding(0, dp(2), 0, 0);
+            // iconRow 子视图顺序：0 徽章 / 1 内容列（标题 + 描述）
+            ((LinearLayout) row.getChildAt(1)).addView(permSummary);
+        }
+        return row;
+    }
+
     private void buildMainMenu(LinearLayout root) {
         indexing = false;
         buildSection = "main";
@@ -2128,8 +2083,11 @@ public class MainActivity extends Activity {
         LinearLayout searchBar = new LinearLayout(this);
         searchBar.setOrientation(LinearLayout.HORIZONTAL);
         searchBar.setGravity(Gravity.CENTER_VERTICAL);
-        searchBar.setBackground(round(FIELD, 12));
+        searchBar.setBackground(round(FIELD, 14));
         searchBar.setPadding(dp(12), dp(2), dp(6), dp(2));
+        TextView searchIcon = text("🔍", 13f, SECONDARY, false);
+        searchIcon.setPadding(0, 0, dp(6), 0);
+        searchBar.addView(searchIcon);
         final EditText searchEt = new EditText(this);
         searchEt.setHint(Loc.t(this, "搜索设置：如 歌词 / 水波纹 / 卫星球 / 权限"));
         searchEt.setSingleLine(true);
@@ -2213,31 +2171,24 @@ public class MainActivity extends Activity {
             }
         });
 
-        header(root, "设置分类");
+        // ---------- 常用（HyperOS / iOS 分组：彩色圆角徽章入口） ----------
+        header(root, "常用");
         LinearLayout menu = card(root);
-        permSummary = text("", 11.5f, SECONDARY, false);
-        addRow(menu, pageTitle("perm"), "无障碍、通知使用权、保活与电池优化", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("perm"); } });
-        ((LinearLayout) ((LinearLayout) menu.getChildAt(menu.getChildCount() - 1)).getChildAt(0))
-                .addView(permSummary);
-        addRow(menu, pageTitle("look"), "主题、背景、高度、分应用外观与语言", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("look"); } });
-        addRow(menu, pageTitle("gesture"), "单击、双击、长按与横向滑动", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("gesture"); } });
-        addRow(menu, pageTitle("filter"), "白名单 / 黑名单不显示应用", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("filter"); } });
-        addRow(menu, pageTitle("notif"), "通知优先级、屏蔽与免打扰时段", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("notif"); } });
-        addRow(menu, pageTitle("music"), "媒体会话、逐字歌词与演示", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("music"); } });
-        addRow(menu, pageTitle("feature"), "充电动画、Battery Monitor 与计时器", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("feature"); } });
-        addRow(menu, pageTitle("rules"), "图形化正则解析、adb 无线调试快捷入口", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("rules"); } });
-        addRow(menu, pageTitle("backup"), "设置备份恢复、诊断日志与开源许可", chevron(),
-                new View.OnClickListener() { @Override public void onClick(View v) { navigate("backup"); } });
+        permSummary = null;
+        addMenuEntry(menu, "perm", 0xFFFF9500, "权", "无障碍、通知使用权、保活与电池优化", true);
+        addMenuEntry(menu, "look", 0xFFAF52DE, "外", "主题、背景、高度、分应用外观与语言", false);
+        addMenuEntry(menu, "notif", 0xFFFF3B30, "通", "通知优先级、屏蔽与免打扰时段", false);
+        addMenuEntry(menu, "gesture", 0xFF00C7BE, "手", "单击、双击、长按与横向滑动", false);
+        addMenuEntry(menu, "music", 0xFFFF2D55, "乐", "媒体会话、逐字歌词与演示", false);
+        header(root, "更多");
+        LinearLayout menuMore = card(root);
+        addMenuEntry(menuMore, "filter", 0xFF34C759, "显", "白名单 / 黑名单不显示应用", false);
+        addMenuEntry(menuMore, "feature", 0xFF0A84FF, "功", "充电动画、Battery Monitor 与计时器", false);
+        addMenuEntry(menuMore, "rules", 0xFF5856D6, "规", "图形化正则解析、adb 无线调试快捷入口", false);
+        addMenuEntry(menuMore, "backup", 0xFF8E8E93, "备", "设置备份恢复、诊断日志与开源许可", false);
+        header(root, "关于");
         LinearLayout ghCard = card(root);
-        addRow(ghCard, "GitHub 开源主页", GITHUB_URL, chevron(),
+        ui.iconRow(ghCard, 0xFF1C1C1E, "开", "GitHub 开源主页", GITHUB_URL, chevron(),
                 new View.OnClickListener() {
                     @Override public void onClick(View v) { openUrl(GITHUB_URL); }
                 });
