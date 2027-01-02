@@ -200,6 +200,10 @@ public class IslandView extends View implements IslandController.Host {
     private int lastMinute = -1;
     private float privDotCx = 0f, privDotCy = 0f, privDotD = 0f;
     private boolean privDotVisible = false;
+    /** 卫星球当前内容：1 隐私绿点 / 2 音乐封面 / 3 蓝牙电量 / 4 传输中 */
+    private static final int SAT_NONE = 0, SAT_PRIVACY = 1, SAT_MUSIC = 2,
+            SAT_BT = 3, SAT_SYNC = 4;
+    private int satKind = SAT_NONE;
     private String audioRouteName = null;
     private long audioRouteAt = 0L;
     private final RectF seekHit = new RectF();
@@ -1069,8 +1073,7 @@ public class IslandView extends View implements IslandController.Host {
         int s = ctl.state;
         if (expanded && s == IslandController.ST_NONE) s = IslandController.ST_QUICK;
         drawOneIsland(canvas, s, overall, curW, pillCx);
-        drawBatteryBall(canvas, overall);
-        drawPrivacyDots(canvas, overall);
+        drawSatelliteBall(canvas, overall);
     }
 
     /**
@@ -1106,32 +1109,7 @@ public class IslandView extends View implements IslandController.Host {
         } else {
             drawSatelliteDot(canvas, cxr, cy, ballD * (1f + 0.18f * mid), accentUi, overall);
         }
-        drawBatteryBall(canvas, overall);
-        drawPrivacyDots(canvas, overall);
-    }
-
-    /** 隐私指示灯：统一一枚小绿点（相机或麦克风使用中），可选呼吸闪烁；点击展开隐私卡 */
-    private void drawPrivacyDots(Canvas c, float overall) {
-        privDotVisible = false;
-        if (expanded || swipeHidden || !st.privacyDots()) return;
-        boolean mic = PrivacyMonitor.micActive();
-        boolean cam = PrivacyMonitor.cameraActive();
-        if (!mic && !cam) return;
-        float d = Math.min(curH, idleH()) * 0.26f;
-        float pulse = 1f;
-        if (st.privacyPulse()) {
-            float s = (float) (0.5 + 0.5 * Math.sin(frameClock / 1000.0 * 3.2));
-            pulse = 0.86f + 0.22f * s;
-            overall *= (0.68f + 0.32f * s);
-        }
-        float cy = pillTop + curH / 2f;
-        float x0 = pillCx - curW / 2f - dp(8) - d / 2f;
-        if (btBallVisible) x0 = btBallCx - btBallD / 2f - dp(8) - d / 2f;
-        drawPrivDot(c, x0, cy, d * pulse, 0xFF34C759, overall);
-        privDotCx = x0;
-        privDotCy = cy;
-        privDotD = d * 2.2f;
-        privDotVisible = true;
+        drawSatelliteBall(canvas, overall);
     }
 
     private void drawPrivDot(Canvas c, float cx, float cy, float d, int color, float a) {
@@ -1186,7 +1164,7 @@ public class IslandView extends View implements IslandController.Host {
         }
 
         y = top + dp(96);
-        drawPrivDot(c, left + pad + dp(8), y, dp(12), 0xFF34C759, a);
+        drawPrivDot(c, left + pad + dp(8), y, dp(12), 0xFFFFB300, a);
         text(c, tr("相机"), left + pad + dp(26), y, 13f, colText, true, Paint.Align.LEFT, a, w / 2f - dp(30));
         text(c, cam ? tr("使用中") : tr("空闲"), left + w / 2f, y, 10.5f, colSub,
                 false, Paint.Align.RIGHT, a, w / 2f - dp(28));
@@ -1204,25 +1182,52 @@ public class IslandView extends View implements IslandController.Host {
         startLoop();
     }
 
-    /** 蓝牙电量小球：有已连接蓝牙设备时出现在胶囊一侧，点击展开蓝牙电量卡 */
-    private void drawBatteryBall(Canvas c, float overall) {
+    /**
+     * 卫星球：胶囊旁等高的黑色圆形次级入口，按优先级只显示一个。
+     * 1 隐私绿点 > 2 音乐封面 > 3 蓝牙电量 > 4 Syncthing 传输中。
+     */
+    private void drawSatelliteBall(Canvas c, float overall) {
         btBallVisible = false;
+        privDotVisible = false;
+        satKind = SAT_NONE;
         if (expanded || swipeHidden) return;
-        if (!BtDevices.hasAny()) return;
+
+        boolean mic = PrivacyMonitor.micActive();
+        boolean cam = PrivacyMonitor.cameraActive();
+        boolean bt = BtDevices.hasAny();
+        boolean sync = "com.github.catfriend1.syncthingandroid".equals(ctl.notifPkg)
+                && System.currentTimeMillis() - ctl.notifAt < 10000L;
+        float pulse = 1f;
+        if (st.privacyDots() && (mic || cam)) {
+            satKind = SAT_PRIVACY;
+            if (st.privacyPulse()) {
+                float sv = (float) (0.5 + 0.5 * Math.sin(frameClock / 1000.0 * 3.2));
+                pulse = 0.86f + 0.22f * sv;
+                overall *= (0.68f + 0.32f * sv);
+            }
+        } else if (ctl.playing && ctl.trackTitle != null) {
+            satKind = SAT_MUSIC;
+        } else if (bt) {
+            satKind = SAT_BT;
+        } else if (sync) {
+            satKind = SAT_SYNC;
+        }
+        if (satKind == SAT_NONE) return;
+
         boolean dual = ctl.secondaryState != IslandController.ST_NONE;
-        boolean rightSide = dual && dualSwapped;
-        float d = curH;   // 与胶囊等高：参考 HyperOS 状态栏胶囊＋圆形封面小球
+        boolean rightSide = true;   // 默认在胶囊右侧（对齐小米效果）
+        float d = curH;             // 与胶囊等高
         float cy = pillTop + curH / 2f;
         float edge;
         if (dual) {
             float dotX = clamp01((float) eng.dualSwapS.position) < 0.5f ? dualLeftCx : dualRightCx;
-            rightSide = dotX < pillCx;
+            rightSide = dotX > pillCx;
             edge = rightSide ? dualRightCx + dualFullW / 2f : dualLeftCx - dualFullW / 2f;
         } else {
-            edge = pillCx - curW / 2f;
+            edge = pillCx + curW / 2f;
         }
         float cx = rightSide ? edge + dp(8) + d / 2f : edge - dp(8) - d / 2f;
-        float minC = winW > 0 ? dp(6) : dp(6);
+        float minC = dp(6);
         float maxC = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(6);
         cx = Math.max(minC + d / 2f, Math.min(maxC - d / 2f, cx));
         p.setShader(null);
@@ -1237,7 +1242,31 @@ public class IslandView extends View implements IslandController.Host {
         c.drawCircle(cx, cy, d / 2f, p);
         p.setStyle(Paint.Style.FILL);
         p.setAlpha(255);
-        btBallCx = cx; btBallCy = cy; btBallD = d; btBallVisible = true;
+
+        if (satKind == SAT_PRIVACY) {
+            float dd = d * 0.34f * pulse;
+            drawPrivDot(c, cx, cy, dd, 0xFF34C759, overall);
+        } else if (satKind == SAT_MUSIC) {
+            Bitmap art = ctl.albumArt != null ? ctl.albumArt : baseCover();
+            if (art != null && !art.isRecycled() && art.getWidth() > 0) {
+                float inset = d * 0.10f;
+                tmp.set(cx - d / 2f + inset, cy - d / 2f + inset,
+                        cx + d / 2f - inset, cy + d / 2f - inset);
+                drawBitmapCropped(c, art, tmp, tmp.width() / 2f, overall);
+            } else {
+                drawIcon(c, ICON_HEADSET, cx, cy, d * 0.45f, 0xFF34C759, overall);
+            }
+        } else if (satKind == SAT_BT) {
+            java.util.List<BtDevices.Dev> ds = BtDevices.devices();
+            int lv = ds.isEmpty() ? -1 : ds.get(0).level;
+            drawBatteryIcon(c, cx, cy, d * 0.52f, lv >= 0 ? lv : 50, false, overall);
+        } else if (satKind == SAT_SYNC) {
+            drawIcon(c, ICON_LYRICS, cx, cy, d * 0.48f, onMusic(), overall);
+        }
+        btBallCx = cx; btBallCy = cy; btBallD = d;
+        btBallVisible = true;
+        privDotCx = cx; privDotCy = cy; privDotD = d;
+        privDotVisible = true;
     }
 
     private void drawSatelliteDot(Canvas c, float cx, float cy, float d, int color, float a) {
@@ -3339,15 +3368,9 @@ public class IslandView extends View implements IslandController.Host {
                     }
                 }
                 if (!expanded && btBallVisible
-                        && Math.abs(x - btBallCx) < btBallD * 0.75f
-                        && Math.abs(y - btBallCy) < btBallD * 0.75f) {
-                    gs.btTap = true;
-                    return true;
-                }
-                if (!expanded && privDotVisible
-                        && Math.abs(x - privDotCx) < privDotD * 0.9f
-                        && Math.abs(y - privDotCy) < privDotD * 1.4f) {
-                    gs.privTap = true;
+                        && Math.abs(x - btBallCx) < btBallD * 0.85f
+                        && Math.abs(y - btBallCy) < btBallD * 0.85f) {
+                    gs.satTap = true;
                     return true;
                 }
                 gs.beginRest(ev);
@@ -3539,23 +3562,18 @@ public class IslandView extends View implements IslandController.Host {
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) toggleDualSwap();
                     return true;
                 }
-                if (gs.btTap) {
-                    gs.btTap = false;
-                    if (ev.getActionMasked() == MotionEvent.ACTION_UP && st.hapticsEnabled()) {
-                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                    }
+                if (gs.satTap) {
+                    gs.satTap = false;
                     if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                        openBt();
-                        lastTapTime = 0;
-                        lastTapCollapsed = false;
-                    }
-                    invalidate();
-                    return true;
-                }
-                if (gs.privTap) {
-                    gs.privTap = false;
-                    if (ev.getActionMasked() == MotionEvent.ACTION_UP) {
-                        openPrivacy();
+                        if (st.hapticsEnabled()) {
+                            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                        }
+                        if (satKind == SAT_PRIVACY) openPrivacy();
+                        else if (satKind == SAT_MUSIC) {
+                            ctl.setState(IslandController.ST_MUSIC, 0);
+                            expand();
+                        } else if (satKind == SAT_BT) openBt();
+                        else if (satKind == SAT_SYNC) expand();
                         lastTapTime = 0;
                         lastTapCollapsed = false;
                     }

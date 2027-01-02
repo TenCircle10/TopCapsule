@@ -615,7 +615,7 @@ public class MainActivity extends Activity {
         boolean btPerm = Build.VERSION.SDK_INT < 31
                 || checkSelfPermission("android.permission.BLUETOOTH_CONNECT") == PackageManager.PERMISSION_GRANTED;
         btChip = stateChip(btPerm);
-        addRow(perm, "蓝牙设备电量", "胶囊旁小球展示已连接耳机 / 手写笔的电量",
+        addRow(perm, "蓝牙设备电量", "胶囊旁卫星球展示已连接耳机 / 手写笔的电量",
                 btChip, new View.OnClickListener() { @Override public void onClick(View v) {
                     if (Build.VERSION.SDK_INT < 31) {
                         toast("当前系统无需授权即可读取");
@@ -2463,7 +2463,7 @@ public class MainActivity extends Activity {
         }
         if (requestCode == REQ_BT_PERM) {
             toast(grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
-                    ? "已授权蓝牙电量" : "未授权则不显示蓝牙电量小球");
+                    ? "已授权蓝牙电量" : "未授权则不显示蓝牙电量卫星球");
         }
         updateStatus();
         checkGuide();

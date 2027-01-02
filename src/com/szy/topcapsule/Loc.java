@@ -319,10 +319,10 @@ public final class Loc {
         p("未连接蓝牙设备", "No Bluetooth devices connected");
         p("…还有 %d 台设备", "…and %d more devices");
         p("蓝牙设备电量", "Bluetooth battery");
-        p("胶囊旁小球展示已连接耳机 / 手写笔的电量", "The capsule ball shows battery of connected headphones / stylus");
+        p("胶囊旁卫星球展示已连接耳机 / 手写笔的电量", "The satellite ball shows battery of connected headphones / stylus");
         p("当前系统无需授权即可读取", "No permission needed on this Android version");
         p("已授权蓝牙电量", "Bluetooth battery permission granted");
-        p("未授权则不显示蓝牙电量小球", "Without permission the battery ball stays hidden");
+        p("未授权则不显示蓝牙电量卫星球", "Without permission the battery satellite ball stays hidden");
         p("一键开启必需权限", "Enable required permissions");
         p("Android 不允许应用自行开启这些开关，点一次按钮会按顺序带你逐项完成。",
                 "Android does not allow apps to flip these switches themselves. Tap once to go through them in order.");
