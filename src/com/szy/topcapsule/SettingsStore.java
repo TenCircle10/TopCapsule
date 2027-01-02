@@ -40,6 +40,8 @@ public class SettingsStore {
     public static final int GESTURE_LOCK = 2;
     public static final int GESTURE_NONE = 3;
 
+    private static int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
     public final SharedPreferences sp;
 
     /** 默认「无干扰」屏蔽通知的包名：工具/更新/阅读/笔记类常驻或低频通知不弹胶囊 */
@@ -112,8 +114,15 @@ public class SettingsStore {
         if (s < e) return now >= s && now < e;
         return now >= s || now < e;
     }
-    /** 隐私指示灯（相机/麦克风圆点） */
+    /** 隐私指示灯（统一小绿点：相机或麦克风使用中） */
     public boolean privacyDots()       { return sp.getBoolean("privacy_dots", true); }
+    /** 隐私小绿点呼吸闪烁（可选） */
+    public boolean privacyPulse()      { return sp.getBoolean("privacy_pulse", false); }
+    /** 下拉状态栏联动：0 关闭 / 1 下拉时始终隐藏 / 2 下拉时跟随显隐（反转） */
+    public int shadeMode() { return clampInt(sp.getInt("shade_mode", 0), 0, 2); }
+    public void setShadeMode(int m) { sp.edit().putInt("shade_mode", clampInt(m, 0, 2)).apply(); }
+    /** 锁屏亮屏时是否显示胶囊；熄屏一律不刷新也不显示 */
+    public boolean lockScreenShow() { return sp.getBoolean("lock_screen_show", true); }
     public boolean hapticsEnabled()    { return sp.getBoolean("haptics", true); }
     /** 动效风格：0 舒缓  1 标准  2 利落（统一缩放展开/收起弹簧速度与回弹） */
     public int motionStyle() {
@@ -433,6 +442,11 @@ public class SettingsStore {
     }
 
     public int theme() { return sp.getInt("theme", THEME_DARK); }
+    /** 设置页独立明暗模式（与胶囊主题完全解耦）：0 跟随系统 / 1 浅色 / 2 深色 / 3 OLED 纯黑 */
+    public static final int APP_THEME_SYSTEM = 0, APP_THEME_LIGHT = 1,
+            APP_THEME_DARK = 2, APP_THEME_OLED = 3;
+    public int appThemeMode() { return clampInt(sp.getInt("app_theme_mode", APP_THEME_SYSTEM), 0, 3); }
+    public void setAppThemeMode(int m) { sp.edit().putInt("app_theme_mode", clampInt(m, 0, 3)).apply(); }
     public void putTheme(int t) { sp.edit().putInt("theme", t).apply(); }
 
     // ---------- 黑夜模式 ----------
@@ -470,7 +484,8 @@ public class SettingsStore {
 
     /** 自动深色：跟随系统或夜间时段命中时压成深色；手动 OLED 优先级最高 */
     public int applyAutoDark(int t) {
-        if (t == THEME_OLED) return t;
+        // 用户显式选择的材质主题不被「跟随系统 / 夜间时段」覆盖（此前液态玻璃被压成深色，等于没开）
+        if (t == THEME_OLED || t == THEME_LIQUID || t == THEME_GLASS || t == THEME_ART) return t;
         if ((themeFollowSystem() && isSystemNight()) || inNightWindow()) return THEME_DARK;
         return t;
     }
@@ -516,10 +531,13 @@ public class SettingsStore {
 
     // ---------- 快捷面板按钮 ----------
     public static final String QB_TORCH = "torch", QB_DND = "dnd", QB_LOCK = "lock",
-            QB_SHOT = "shot", QB_BRIGHT_UP = "bright_up", QB_BRIGHT_DOWN = "bright_down";
+            QB_SHOT = "shot", QB_BRIGHT_UP = "bright_up", QB_BRIGHT_DOWN = "bright_down",
+            QB_ADB = "adb";
     public static final String[] QUICK_KEYS = {
-            QB_TORCH, QB_DND, QB_LOCK, QB_SHOT, QB_BRIGHT_UP, QB_BRIGHT_DOWN
+            QB_TORCH, QB_DND, QB_LOCK, QB_SHOT, QB_BRIGHT_UP, QB_BRIGHT_DOWN, QB_ADB
     };
+    /** adb 无线调试快捷入口：默认关闭，由用户主动开启 */
+    public boolean adbShortcut() { return sp.getBoolean("adb_shortcut", false); }
     public static boolean isQuickKey(String k) {
         for (String q : QUICK_KEYS) if (q.equals(k)) return true;
         return false;

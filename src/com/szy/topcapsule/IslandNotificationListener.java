@@ -246,6 +246,23 @@ public class IslandNotificationListener extends NotificationListenerService {
         ctl.notifApp = p.appLabel;
         ctl.notifAccent = p.accent;
         ctl.notifPercent = p.percent;
+        ctl.notifParsedSummary = null;
+        ctl.notifSpeed = null;
+        try {
+            NotifTextRules.Result parsed = NotifTextRules.dispatch(this, p.pkg, p.title, p.text);
+            if (parsed != null) {
+                int act = parsed.rule.action;
+                if (act == NotifTextRules.ACT_SUMMARY) {
+                    String s = parsed.summary;
+                    if (!parsed.speed.isEmpty()) s = parsed.speed + (s.isEmpty() ? "" : " · " + s);
+                    ctl.notifParsedSummary = s;
+                } else if (act == NotifTextRules.ACT_PROGRESS && parsed.percent >= 0) {
+                    ctl.notifPercent = parsed.percent;
+                } else if (act == NotifTextRules.ACT_BT && !parsed.pairs.isEmpty()) {
+                    BtDevices.setExternal(parsed.pairs);
+                }
+            }
+        } catch (Throwable ignored) {}
         ctl.notifReplyAction = p.replyAction;
         ctl.notifActions = p.actions;
         ctl.notifPkg = p.pkg;

@@ -133,15 +133,37 @@ public class IslandAccessibilityService extends AccessibilityService implements 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
-        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         try {
             CharSequence cs = event.getPackageName();
             if (cs == null) return;
             String pkg = cs.toString();
-            if (pkg.isEmpty() || pkg.equals(getPackageName())
-                    || pkg.equals("com.android.systemui") || pkg.equals("android")
-                    || pkg.equals(imePkg)) return;
             IslandController ctl = IslandController.get();
+            int type = event.getEventType();
+            // 下拉状态栏 / 通知栏感知：SystemUI 的 NotificationShade 窗口出现即视为展开
+            if ("com.android.systemui".equals(pkg)) {
+                String cls = event.getClassName() == null ? "" : event.getClassName().toString();
+                if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                        || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                        || type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+                    boolean shade = cls.contains("NotificationShade")
+                            || cls.contains("StatusBarWindow")
+                            || cls.contains("NotificationPanel");
+                    if (st != null && st.shadeMode() != 0 && shade != ctl.shadeOpen) {
+                        ctl.shadeOpen = shade;
+                        ctl.notifyChanged();
+                    }
+                }
+                return;
+            }
+            if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    && type != AccessibilityEvent.TYPE_VIEW_FOCUSED) return;
+            if (pkg.isEmpty() || pkg.equals(getPackageName())
+                    || pkg.equals("android") || pkg.equals(imePkg)) return;
+            if (ctl.shadeOpen) {
+                ctl.shadeOpen = false;
+                ctl.notifyChanged();
+            }
             if (!pkg.equals(ctl.foregroundPkg)) {
                 ctl.foregroundPkg = pkg;
                 ctl.notifyChanged();
@@ -342,6 +364,14 @@ public class IslandAccessibilityService extends AccessibilityService implements 
     }
 
     @Override public void lockScreenAction() { lockScreen(); }
+
+    @Override public boolean isKeyguardLocked() {
+        try {
+            android.app.KeyguardManager km = (android.app.KeyguardManager)
+                    getSystemService(KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable t) { return false; }
+    }
 
     @Override public boolean isScreenOn() {
         try {

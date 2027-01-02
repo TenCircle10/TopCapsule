@@ -50,6 +50,9 @@ public final class BtDevices {
     private static BroadcastReceiver receiver = null;
     private static long lastRefresh = 0L;
     private static android.os.PowerManager power = null;
+    /** 来自通知文本规则（如 UniBattery）的设备电量，90 秒后失效 */
+    private static volatile List<Dev> external = null;
+    private static volatile long externalAt = 0L;
 
     private BtDevices() {}
 
@@ -83,14 +86,43 @@ public final class BtDevices {
         refresh(app);
     }
 
-    /** 当前已连接设备列表（内部 5 秒节流刷新） */
+    /** 注入通知文本规则解析出的设备电量（90 秒有效；空列表清除） */
+    public static void setExternal(List<NotifTextRules.Pair> pairs) {
+        if (pairs == null || pairs.isEmpty()) {
+            external = null;
+            externalAt = 0L;
+            return;
+        }
+        ArrayList<Dev> out = new ArrayList<>();
+        for (NotifTextRules.Pair p : pairs) {
+            String n = p.name == null ? "" : p.name;
+            out.add(new Dev(n, p.level,
+                    n.contains("笔") || n.toLowerCase(java.util.Locale.ROOT).contains("pen")
+                            || n.toLowerCase(java.util.Locale.ROOT).contains("stylus"),
+                    n.contains("耳机") || n.toLowerCase(java.util.Locale.ROOT).contains("audio")
+                            || n.toLowerCase(java.util.Locale.ROOT).contains("buds")));
+        }
+        external = out;
+        externalAt = android.os.SystemClock.elapsedRealtime();
+    }
+
+    private static List<Dev> externalFresh() {
+        List<Dev> e = external;
+        return e != null && android.os.SystemClock.elapsedRealtime() - externalAt < 90_000L
+                ? e : null;
+    }
+
+    /** 当前已连接设备列表（内部 5 秒节流刷新；通知规则数据优先） */
     public static synchronized List<Dev> devices() {
+        List<Dev> e = externalFresh();
+        if (e != null) return new ArrayList<>(e);
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - lastRefresh > 5000L) refresh(null);
         return new ArrayList<>(DEVICES);
     }
 
     public static synchronized boolean hasAny() {
+        if (externalFresh() != null) return true;
         long now = android.os.SystemClock.elapsedRealtime();
         if (now - lastRefresh > 5000L) refresh(null);
         return !DEVICES.isEmpty();

@@ -126,6 +126,12 @@ public class IslandController {
     public volatile int notifPercent = -1;
     /** 带输入框的动作索引（快捷回复）；-1 不可回复 */
     public volatile int notifReplyAction = -1;
+    /** 图形化规则解析出的通知摘要；非空时替换通知卡正文 */
+    public volatile String notifParsedSummary = null;
+    /** 图形化规则解析出的速率；非空时显示在通知卡摘要行 */
+    public volatile String notifSpeed = null;
+    /** 下拉状态栏 / 通知栏是否展开（无障碍事件粗略感知） */
+    public volatile boolean shadeOpen = false;
     /** 当前活跃（会弹胶囊的）通知数量：空闲小组件「未读数」用 */
     public volatile int unreadNotif = 0;
     public volatile int notifAccent = 0xFF0A84FF;

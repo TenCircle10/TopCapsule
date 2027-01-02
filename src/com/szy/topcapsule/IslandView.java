@@ -55,6 +55,7 @@ public class IslandView extends View implements IslandController.Host {
         /** 常驻胶囊上的下滑手势要还给系统：展开通知栏 */
         void openNotificationShade();
         boolean isScreenOn();
+        boolean isKeyguardLocked();
         /** 无挖孔时贴住的状态栏高度（px） */
         int getStatusBarHeight();
         /** 无障碍全局动作：锁屏 */
@@ -64,7 +65,7 @@ public class IslandView extends View implements IslandController.Host {
     private static final int ICON_PLAY = 1, ICON_PAUSE = 2, ICON_PREV = 3, ICON_NEXT = 4,
             ICON_TORCH = 5, ICON_MOON = 6, ICON_LOCK = 12,
             ICON_SHOT = 13, ICON_SUN_PLUS = 14, ICON_SUN_MINUS = 15,
-            ICON_HEART = 16, ICON_LYRICS = 17, ICON_TEMP = 18;
+            ICON_HEART = 16, ICON_LYRICS = 17, ICON_TEMP = 18, ICON_ADB = 19;
 
     private final SettingsStore st;
     private final MotionEngine eng;
@@ -188,6 +189,8 @@ public class IslandView extends View implements IslandController.Host {
     private final RectF hpArc = new RectF();
     private android.graphics.drawable.Drawable icHeadphones, icPencil, icBluetooth;
     private long netStamp = 0L, netLastRx = -1L, netLastTx = -1L;
+    /** 收起态波形振幅系数：播放→暂停时缓慢滑平，不瞬切 */
+    private float waveAmp = 0.18f;
     private long netRxBps = 0L, netTxBps = 0L;
     private int lastMinute = -1;
     private float privDotCx = 0f, privDotCy = 0f, privDotD = 0f;
@@ -223,6 +226,7 @@ public class IslandView extends View implements IslandController.Host {
     private final List<Btn> btns = new ArrayList<>();
 
     private long frameClock = 0;
+    private long clockBaseMs = 0L;
     private long startNs = 0, lastNs = 0;
     private boolean running = false;
     private long lastLayoutSig = 0;
@@ -265,6 +269,7 @@ public class IslandView extends View implements IslandController.Host {
         running = true;
         startNs = 0;
         lastNs = 0;
+        // 不重置 frameClock：暂停/恢复时波形相位连续，避免「停止到播放会顿」
         Choreographer.getInstance().postFrameCallback(frameCb);
     }
 
@@ -277,11 +282,14 @@ public class IslandView extends View implements IslandController.Host {
     private final Choreographer.FrameCallback frameCb = new Choreographer.FrameCallback() {
         @Override public void doFrame(long ns) {
             if (!running) return;
-            if (startNs == 0) { startNs = ns; lastNs = ns; }
+            if (startNs == 0) {
+                startNs = ns; lastNs = ns;
+                clockBaseMs = frameClock;
+            }
             double dt = (ns - lastNs) / 1e9;
             lastNs = ns;
             if (dt <= 0 || dt > 0.05) dt = 0.016;
-            frameClock = (ns - startNs) / 1000000L;
+            frameClock = clockBaseMs + (ns - startNs) / 1000000L;
             tick(dt);
             if (running) Choreographer.getInstance().postFrameCallback(this);
         }
@@ -290,6 +298,14 @@ public class IslandView extends View implements IslandController.Host {
     private void tick(double dt) {
         eng.dualAbsorbS.setTarget(expanded && ctl.secondaryState != IslandController.ST_NONE ? 1f : 0f);
         boolean moving = eng.step(dt);
+        float waveTarget = (ctl.playing || seekDrag) ? 1f : 0f;
+        float waveK = 1f - (float) Math.exp(-dt / 0.22);
+        waveAmp += (waveTarget - waveAmp) * waveK;
+        if (Math.abs(waveTarget - waveAmp) > 0.004f) moving = true;
+        else waveAmp = waveTarget;
+        // 隐私小绿点呼吸闪烁需要持续帧驱动
+        if (st.privacyDots() && st.privacyPulse()
+                && (PrivacyMonitor.micActive() || PrivacyMonitor.cameraActive())) moving = true;
         long shakeEl = shakeStart > 0 ? android.os.SystemClock.uptimeMillis() - shakeStart : -1L;
         if (shakeEl >= 0 && shakeEl < 420L) {
             double t = shakeEl / 420.0;
@@ -360,7 +376,7 @@ public class IslandView extends View implements IslandController.Host {
                 && st.lgIntensity() > 0.001f
                 && clamp01((float) eng.aS.position) > 0.02f
                 && whost.isScreenOn()) moving = true;
-        boolean live = (s == IslandController.ST_MUSIC && ctl.playing) || seekDrag;
+        boolean live = (s == IslandController.ST_MUSIC && (ctl.playing || waveAmp > 0f)) || seekDrag;
         if (!moving && !live) {
             stopLoop();
             scheduleStaticRefresh(s);
@@ -403,7 +419,8 @@ public class IslandView extends View implements IslandController.Host {
 
     /** 面板/胶囊仍在显示、且状态没有切换时才继续刷新 */
     private boolean idleClockShowing() {
-        return !expanded && clamp01((float) eng.aS.position) > 0.01f && appAllowed();
+        return whost.isScreenOn() && !expanded
+                && clamp01((float) eng.aS.position) > 0.01f && appAllowed();
     }
 
     private void scheduleStaticRefresh(int s) {
@@ -696,13 +713,18 @@ public class IslandView extends View implements IslandController.Host {
     }
 
     private boolean visibleTarget() {
-        if (!whost.isScreenOn()) return false;
-        if (!appAllowed()) return false;
+        if (!whost.isScreenOn() || !appAllowed()) return false;
+        if (!st.lockScreenShow() && whost.isKeyguardLocked()) return false;
         if (expanded) return true;
         if (swipeHidden) return false;
-        if (ctl.importantUntil > System.currentTimeMillis()) return true;
-        if (ctl.state != IslandController.ST_NONE) return true;
-        return st.idleVisible() && st.idleInWindow();
+        boolean normal;
+        if (ctl.importantUntil > System.currentTimeMillis()) normal = true;
+        else if (ctl.state != IslandController.ST_NONE) normal = true;
+        else normal = st.idleVisible() && st.idleInWindow();
+        int shade = st.shadeMode();
+        if (shade == 1 && ctl.shadeOpen) return false;      // 下拉时始终隐藏
+        if (shade == 2 && ctl.shadeOpen) return !normal;    // 下拉时跟随显隐（反转）
+        return normal;
     }
 
     // ================= Host =================
@@ -741,7 +763,17 @@ public class IslandView extends View implements IslandController.Host {
         }});
     }
 
-    public void onScreenChanged() { retargetAll(); }
+    public void onScreenChanged() {
+        if (!whost.isScreenOn()) {
+            // 熄屏：彻底停止帧循环与静态定时刷新，不重绘、不轮询
+            ui.removeCallbacks(staticRefresh);
+            stopLoop();
+            eng.aS.jumpTo(0f);
+            invalidate();
+            return;
+        }
+        retargetAll();
+    }
 
     // ================= 主题 =================
 
@@ -892,9 +924,9 @@ public class IslandView extends View implements IslandController.Host {
                         new int[]{0xD92A3442, 0xB8141A24}, null, Shader.TileMode.CLAMP));
                 break;
             case SettingsStore.THEME_LIQUID:
-                // 液态玻璃：通透的冰蓝灰渐变，配合流动高光与折射边缘
+                // 液态玻璃：高通透冰蓝灰，配合流动高光、边缘折射与色散
                 bgPaint.setShader(new LinearGradient(0, top, 0, bottom,
-                        new int[]{0xCC384A61, 0x99141C28}, null, Shader.TileMode.CLAMP));
+                        new int[]{0x9E465C7A, 0x6E16202F}, null, Shader.TileMode.CLAMP));
                 break;
             case SettingsStore.THEME_OLED:
                 // OLED 纯黑：纯黑底省电
@@ -989,6 +1021,7 @@ public class IslandView extends View implements IslandController.Host {
     }
 
     private void drawFrame(Canvas canvas) {
+        if (!appAllowed()) return;   // 黑名单应用立即隐藏，不等弹簧淡出
         if (!expanded && ctl.secondaryState != IslandController.ST_NONE) {
             drawDualIslands(canvas);
             return;
@@ -1042,26 +1075,27 @@ public class IslandView extends View implements IslandController.Host {
         drawPrivacyDots(canvas, overall);
     }
 
-    /** 隐私指示灯：麦克风绿点 / 相机橙点，点击展开隐私卡（位置无公开 API，不做伪装） */
+    /** 隐私指示灯：统一一枚小绿点（相机或麦克风使用中），可选呼吸闪烁；点击展开隐私卡 */
     private void drawPrivacyDots(Canvas c, float overall) {
         privDotVisible = false;
         if (expanded || swipeHidden || !st.privacyDots()) return;
         boolean mic = PrivacyMonitor.micActive();
         boolean cam = PrivacyMonitor.cameraActive();
         if (!mic && !cam) return;
-        float d = Math.min(curH, idleH()) * 0.30f;
-        float cy = pillTop + curH / 2f;
-        float x0 = pillCx - curW / 2f - dp(7) - d / 2f;
-        if (btBallVisible) x0 = btBallCx - btBallD / 2f - dp(7) - d / 2f;
-        if (mic && cam) {
-            drawPrivDot(c, x0, cy - dp(5), d, 0xFF34C759, overall);
-            drawPrivDot(c, x0, cy + dp(5), d, 0xFFFFB300, overall);
-        } else {
-            drawPrivDot(c, x0, cy, d, mic ? 0xFF34C759 : 0xFFFFB300, overall);
+        float d = Math.min(curH, idleH()) * 0.26f;
+        float pulse = 1f;
+        if (st.privacyPulse()) {
+            float s = (float) (0.5 + 0.5 * Math.sin(frameClock / 1000.0 * 3.2));
+            pulse = 0.86f + 0.22f * s;
+            overall *= (0.68f + 0.32f * s);
         }
+        float cy = pillTop + curH / 2f;
+        float x0 = pillCx - curW / 2f - dp(8) - d / 2f;
+        if (btBallVisible) x0 = btBallCx - btBallD / 2f - dp(8) - d / 2f;
+        drawPrivDot(c, x0, cy, d * pulse, 0xFF34C759, overall);
         privDotCx = x0;
         privDotCy = cy;
-        privDotD = d * 1.8f;
+        privDotD = d * 2.2f;
         privDotVisible = true;
     }
 
@@ -1117,7 +1151,7 @@ public class IslandView extends View implements IslandController.Host {
         }
 
         y = top + dp(96);
-        drawPrivDot(c, left + pad + dp(8), y, dp(12), 0xFFFFB300, a);
+        drawPrivDot(c, left + pad + dp(8), y, dp(12), 0xFF34C759, a);
         text(c, tr("相机"), left + pad + dp(26), y, 13f, colText, true, Paint.Align.LEFT, a, w / 2f - dp(30));
         text(c, cam ? tr("使用中") : tr("空闲"), left + w / 2f, y, 10.5f, colSub,
                 false, Paint.Align.RIGHT, a, w / 2f - dp(28));
@@ -1142,7 +1176,7 @@ public class IslandView extends View implements IslandController.Host {
         if (!BtDevices.hasAny()) return;
         boolean dual = ctl.secondaryState != IslandController.ST_NONE;
         boolean rightSide = dual && dualSwapped;
-        float d = Math.min(curH, idleH()) * 0.78f;
+        float d = curH;   // 与胶囊等高：参考 HyperOS 状态栏胶囊＋圆形封面小球
         float cy = pillTop + curH / 2f;
         float edge;
         if (dual) {
@@ -1152,7 +1186,7 @@ public class IslandView extends View implements IslandController.Host {
         } else {
             edge = pillCx - curW / 2f;
         }
-        float cx = rightSide ? edge + dp(7) + d / 2f : edge - dp(7) - d / 2f;
+        float cx = rightSide ? edge + dp(8) + d / 2f : edge - dp(8) - d / 2f;
         float minC = winW > 0 ? dp(6) : dp(6);
         float maxC = (winW > 0 ? winW : getResources().getDisplayMetrics().widthPixels) - dp(6);
         cx = Math.max(minC + d / 2f, Math.min(maxC - d / 2f, cx));
@@ -1162,9 +1196,9 @@ public class IslandView extends View implements IslandController.Host {
         p.setAlpha((int) (248 * overall));
         c.drawCircle(cx, cy, d / 2f, p);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(Math.max(1f, dp(0.8f)));
-        p.setColor(0x55FFFFFF);
-        p.setAlpha((int) (200 * overall));
+        p.setStrokeWidth(Math.max(1f, dp(1f)));
+        p.setColor(0x6EFFFFFF);
+        p.setAlpha((int) (215 * overall));
         c.drawCircle(cx, cy, d / 2f, p);
         p.setStyle(Paint.Style.FILL);
         p.setAlpha(255);
@@ -1251,8 +1285,7 @@ public class IslandView extends View implements IslandController.Host {
         if (themedBg) {
             if (theme == SettingsStore.THEME_GLASS) drawGlassSheen(canvas, tmp, overall);
             if (theme == SettingsStore.THEME_LIQUID) drawLiquidGlass(canvas, tmp, overall);
-            if (theme == SettingsStore.THEME_LIGHT || theme == SettingsStore.THEME_GLASS
-                    || theme == SettingsStore.THEME_LIQUID) {
+            if (true) {
                 hairPaint.setStyle(Paint.Style.STROKE);
                 hairPaint.setStrokeWidth(Math.max(1f, dp(theme == SettingsStore.THEME_LIGHT ? 0.8f : 1.0f)));
                 hairPaint.setColor(colHair);
@@ -1329,11 +1362,11 @@ public class IslandView extends View implements IslandController.Host {
         float spd = st.lgSpeed();
         if (lgBlobA == null) {
             lgBlobA = new RadialGradient(0, 0, dp(96),
-                    new int[]{0x66FFFFFF, 0x1AFFFFFF, 0x00FFFFFF}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
+                    new int[]{0x99FFFFFF, 0x33FFFFFF, 0x00FFFFFF}, new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
             lgBlobB = new RadialGradient(0, 0, dp(76),
-                    new int[]{0x4DB8E8FF, 0x1AB8E8FF, 0x00B8E8FF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+                    new int[]{0x80B8E8FF, 0x2AB8E8FF, 0x00B8E8FF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
             lgBlobC = new RadialGradient(0, 0, dp(64),
-                    new int[]{0x33E0C8FF, 0x0DE0C8FF, 0x00E0C8FF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+                    new int[]{0x66E0C8FF, 0x1AE0C8FF, 0x00E0C8FF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
             lgSweep = new LinearGradient(0, 0, dp(80), 0,
                     new int[]{0x00FFFFFF, 0x38FFFFFF, 0x00FFFFFF}, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
             lgTopLight = new LinearGradient(0, 0, 0, dp(60),
@@ -1397,13 +1430,13 @@ public class IslandView extends View implements IslandController.Host {
         if (lgRimH != h) {
             lgRimH = h;
             lgRim = new LinearGradient(0, 0, 0, h,
-                    new int[]{0xE6FFFFFF, 0x33FFFFFF, 0x1AFFFFFF, 0x99FFFFFF},
+                    new int[]{0xF2FFFFFF, 0x4DFFFFFF, 0x22FFFFFF, 0xCCFFFFFF},
                     new float[]{0f, 0.34f, 0.66f, 1f}, Shader.TileMode.CLAMP);
         }
         if (lgFringeW != w) {
             lgFringeW = w;
             lgFringe = new LinearGradient(0, 0, w, 0,
-                    new int[]{0x66A8E6FF, 0x00A8E6FF, 0x00FFD0E6, 0x59FFC8E0},
+                    new int[]{0x99A8E6FF, 0x00A8E6FF, 0x00FFD0E6, 0x88FFC8E0},
                     new float[]{0f, 0.36f, 0.64f, 1f}, Shader.TileMode.CLAMP);
         }
         float inset = Math.max(1f, dp(1.0f));
@@ -1565,9 +1598,8 @@ public class IslandView extends View implements IslandController.Host {
         float bw = dp(2.4f * hs), gap = dp(3.2f * hs);
         double tt = frameClock / 1000.0;
         for (int i = 0; i < n; i++) {
-            float f = ctl.playing
-                    ? (float) (0.45 + 0.55 * Math.abs(Math.sin(tt * 5.4 + i * 1.35)))
-                    : 0.18f;
+            float animated = (float) (0.45 + 0.55 * Math.abs(Math.sin(tt * 5.4 + i * 1.35)));
+            float f = 0.18f + (animated - 0.18f) * waveAmp;
             float bh = dp(4.5f * hs) + dp(11 * hs) * f;
             p.setColor(rhythmColor(i % 3));
             p.setAlpha((int) (225 * a));
@@ -1826,7 +1858,9 @@ public class IslandView extends View implements IslandController.Host {
                 bp.setTextAlign(Paint.Align.LEFT);
                 bp.setAlpha((int) (255 * a));
                 int availW = (int) (w - 2 * pad);
-                StaticLayout sl = new StaticLayout(ctl.notifText == null ? "" : ctl.notifText, bp,
+                CharSequence body = (ctl.notifParsedSummary != null && !ctl.notifParsedSummary.isEmpty())
+                        ? ctl.notifParsedSummary : ctl.notifText;
+                StaticLayout sl = new StaticLayout(body == null ? "" : body, bp,
                         availW, Layout.Alignment.ALIGN_NORMAL, 1.22f, 0f, false);
                 c.save();
                 c.translate(left + pad, top + dp(70));
@@ -1975,7 +2009,10 @@ public class IslandView extends View implements IslandController.Host {
                         Paint.Align.LEFT, a, w - 2 * pad);
 
                 // 第一排按钮由设置页「快捷面板按钮」决定，最多 3 个
-                java.util.List<String> q = st.quickButtons();
+                java.util.List<String> q = new java.util.ArrayList<>();
+                for (String k : st.quickButtons()) {
+                    if (!SettingsStore.QB_ADB.equals(k) || st.adbShortcut()) q.add(k);
+                }
                 int qn = Math.max(1, q.size());
                 float rowY = top + dp(52);
                 float gapQ = dp(8);
@@ -2000,6 +2037,11 @@ public class IslandView extends View implements IslandController.Host {
                     } else if (SettingsStore.QB_BRIGHT_DOWN.equals(key)) {
                         lbl = tr("亮度 −"); icon = ICON_SUN_MINUS;
                         act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.brightnessStep(-1); } }); } };
+                    } else if (SettingsStore.QB_ADB.equals(key)) {
+                        lbl = tr("无线调试"); icon = ICON_ADB;
+                        act = new Runnable() { public void run() { runQuick(new Runnable() {
+                            public void run() { WirelessDebug.openWirelessDebugging(getContext()); }
+                        }); } };
                     } else {
                         lbl = tr(ctl.torchOn ? "关手电筒" : "手电筒"); icon = ICON_TORCH;
                         act = new Runnable() { public void run() { runQuick(new Runnable() { public void run() { IslandActions.setTorch(!ctl.torchOn); } }); } };
@@ -2735,7 +2777,7 @@ public class IslandView extends View implements IslandController.Host {
             boolean pressed = i == gs.pressedIdx;
             float rad = b.b.height() / 2f;
             if (pressed) {
-                float sc = Math.max(0.86f, (float) eng.pressS.position);
+                float sc = Math.min(1.12f, Math.max(0.90f, (float) eng.pressS.position));
                 float cx0 = b.b.centerX(), cy0 = b.b.centerY();
                 b.b.set(cx0 - b.b.width() * sc / 2f, cy0 - b.b.height() * sc / 2f,
                         cx0 + b.b.width() * sc / 2f, cy0 + b.b.height() * sc / 2f);
@@ -2893,7 +2935,25 @@ public class IslandView extends View implements IslandController.Host {
             case ICON_HEART: drawHeart(c, x, y, size * 0.5f, color, a); break;
             case ICON_LYRICS: drawLyricsIcon(c, x, y, size * 0.5f, color, a); break;
             case ICON_TEMP: drawTempIcon(c, x, y, size * 0.5f, color, a); break;
+            case ICON_ADB: drawAdbIcon(c, x, y, size * 0.55f, color, a); break;
         }
+    }
+
+    /** adb 无线调试：圆角终端框 + 命令提示符 */
+    private void drawAdbIcon(Canvas c, float x, float y, float s, int color, float a) {
+        p.setColor(color); p.setAlpha((int) (255 * a));
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(1.2f, s * 0.14f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        float l = x - s / 2f, t = y - s * 0.38f, r = x + s / 2f, b = y + s * 0.38f;
+        c.drawRoundRect(l, t, r, b, s * 0.16f, s * 0.16f, p);
+        p.setStrokeWidth(Math.max(1.2f, s * 0.13f));
+        c.drawLine(l + s * 0.18f, y - s * 0.11f, l + s * 0.32f, y, p);
+        c.drawLine(l + s * 0.32f, y, l + s * 0.18f, y + s * 0.11f, p);
+        c.drawLine(l + s * 0.45f, y + s * 0.11f, r - s * 0.16f, y + s * 0.11f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setAlpha(255);
     }
 
     /** 收藏 / 喜欢：描边爱心 */
@@ -3004,7 +3064,12 @@ public class IslandView extends View implements IslandController.Host {
         pp.lineTo(x - s * 0.34f, y + s * 0.55f);
         pp.close();
         p.setColor(color); p.setAlpha((int) (255 * a));
+        p.setStyle(Paint.Style.FILL_AND_STROKE);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeWidth(Math.max(1f, s * 0.12f));
         c.drawPath(pp, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeJoin(Paint.Join.MITER);
     }
 
     private void drawPauseIcon(Canvas c, float x, float y, float s, int color, float a) {
@@ -3022,7 +3087,12 @@ public class IslandView extends View implements IslandController.Host {
         pp.lineTo(x + d * s * 0.38f, y);
         pp.lineTo(x - d * s * 0.42f, y + s * 0.46f);
         pp.close();
+        p.setStyle(Paint.Style.FILL_AND_STROKE);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setStrokeWidth(Math.max(1f, s * 0.12f));
         c.drawPath(pp, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setStrokeJoin(Paint.Join.MITER);
         c.drawRoundRect(x + d * s * 0.46f - s * 0.07f, y - s * 0.46f,
                 x + d * s * 0.46f + s * 0.07f, y + s * 0.46f, s * 0.07f, s * 0.07f, p);
     }
@@ -3251,8 +3321,8 @@ public class IslandView extends View implements IslandController.Host {
                     gs.pressedAny = gs.pressedIdx >= 0;
                     if (gs.pressedIdx >= 0) {
                         // 只缩放被按的按钮本身；不再挤压整卡（bumpS 会把整卡高度瞬缩 8%，观感是抖动）
-                        eng.pressS.jumpTo(0.94f);
-                        eng.pressS.setTarget(0.94f);
+                        eng.pressS.jumpTo(1.06f);
+                        eng.pressS.setTarget(1.06f);
                         startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                         // 轻触时给下方控件一个可见的按压反馈
@@ -3530,7 +3600,7 @@ public class IslandView extends View implements IslandController.Host {
                 }
                 if (expanded) {
                     if (gs.pressedAny) {
-                        eng.pressS.retarget(1f, dp(90));
+                        eng.pressS.retarget(1f, -dp(60));
                         eng.bumpS.retarget(1f, dp(70));
                         startLoop();
                         if (gs.pressedIdx >= 0 && st.hapticsEnabled()) {

@@ -106,40 +106,40 @@ public class MainActivity extends Activity {
     private static String page = "main";
     private static String savedPage = "main";
     private static int savedScrollY = 0;
+    /** 规则图形化编辑器草稿（就地重建后保留输入） */
+    private static String editingRuleId = null;
+    private static String draftLabel = "", draftKeyword = "", draftRegex = "", draftPreview = "";
+    private static String draftPkg = "", draftDeviceName = "TopCapsule";
+    private static int previewHistoryIdx = 0;
     private final LinkedHashMap<String, Integer> sectionStarts = new LinkedHashMap<>();
+    /** 每个页面的滚动位置：返回上级时保持原样 */
+    private static final LinkedHashMap<String, Integer> pageScroll = new LinkedHashMap<>();
     private TextView permSummary;
+    /** 设置页调色板：解析逻辑见 AppPalette（解耦第 6 步） */
+    private AppPalette pal;
 
+    private boolean wideLayout() {
+        return getResources().getDisplayMetrics().widthPixels
+                / Math.max(1f, getResources().getDisplayMetrics().density) >= 840f;
+    }
+
+    /** 就地重建内容，不调用 super.recreate()：消除深色切换与跳页时的白色闪光 */
     @Override public void recreate() {
-        if (scrollView != null) savedScrollY = scrollView.getScrollY();
+        if (scrollView != null) pageScroll.put(page, scrollView.getScrollY());
+        rebuild();
+    }
+
+    private void rebuild() {
+        savedScrollY = pageScroll.containsKey(page) ? pageScroll.get(page) : 0;
         savedPage = page;
-        super.recreate();
-    }
-
-    @Override public void onBackPressed() {
-        if (!"main".equals(page)) navigate("main");
-        else super.onBackPressed();
-    }
-
-    private void navigate(String key) {
-        page = key;
-        savedScrollY = 0;
-        savedPage = key;
-        recreate();
-    }
-
-    @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        st = new SettingsStore(this);
         applyPalette();
         try {
             build();
             checkGuide();
-            // 页面跳转（recreate）后内容淡入，消除硬切闪变
             View nav = findViewById(android.R.id.content);
             if (nav != null) {
                 nav.setAlpha(0f);
-                nav.animate().alpha(1f).setDuration(150).start();
+                nav.animate().alpha(1f).setDuration(120).start();
             }
         } catch (Throwable t) {
             IslandApp.save(this, t);
@@ -151,33 +151,45 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override public void onBackPressed() {
+        if (!"main".equals(page)) navigate("main");
+        else super.onBackPressed();
+    }
+
+    private void navigate(String key) {
+        if (scrollView != null) pageScroll.put(page, scrollView.getScrollY());
+        page = key;
+        savedPage = key;
+        savedScrollY = pageScroll.containsKey(key) ? pageScroll.get(key) : 0;
+        rebuild();
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        st = new SettingsStore(this);
+        applyPalette();
+        rebuild();
+    }
+
     // ================= 基础 =================
 
     private int dp(float v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
 
-    /** 设置页调色板：跟随胶囊生效主题（夜间/系统深色/OLED），可关闭跟随 */
+    /** 设置页调色板：与胶囊主题完全独立，解析见 AppPalette */
     private void applyPalette() {
-        int t = st.applyAutoDark(st.theme());
-        boolean follow = st.getBoolean("app_follow_theme", true);
-        if (follow && t != SettingsStore.THEME_LIGHT) {
-            boolean oled = t == SettingsStore.THEME_OLED;
-            CANVAS = oled ? 0xFF000000 : 0xFF0E0F13;
-            CARD = oled ? 0xFF0A0A0C : 0xFF17181D;
-            LABEL = 0xFFF2F3F7;
-            SECONDARY = 0xFF9A9AA2;
-            SEPARATOR = oled ? 0xFF1A1B20 : 0xFF2A2B31;
-            FIELD = oled ? 0xFF111216 : 0xFF1F2026;
-            MEDIATXT = 0xFFE8E9EE;
-        } else {
-            CANVAS = 0xFFF2F2F7;
-            CARD = 0xFFFFFFFF;
-            LABEL = 0xFF111114;
-            SECONDARY = 0xFF8A8A8E;
-            SEPARATOR = 0xFFE6E6EA;
-            FIELD = 0xFFF4F4F7;
-            MEDIATXT = 0xFF3C3C43;
-        }
+        pal = AppPalette.resolve(st, this);
+        CANVAS = pal.canvas;
+        CARD = pal.card;
+        LABEL = pal.label;
+        SECONDARY = pal.secondary;
+        SEPARATOR = pal.separator;
+        FIELD = pal.field;
+        MEDIATXT = pal.mediaText;
+        pal.applyToWindow(getWindow());
     }
+
+    private boolean isDark() { return pal != null && pal.dark; }
 
     private GradientDrawable round(int color, float radiusDp) {
         GradientDrawable d = new GradientDrawable();
@@ -197,7 +209,7 @@ public class MainActivity extends Activity {
 
     private TextView header(LinearLayout parent, String title) {
         TextView tv = text(title, 12.5f, SECONDARY, false);
-        tv.setPadding(dp(30), dp(20), dp(20), dp(7));
+        tv.setPadding(dp(22), dp(18), dp(16), dp(6));
         parent.addView(tv);
         return tv;
     }
@@ -205,11 +217,11 @@ public class MainActivity extends Activity {
     private LinearLayout card(LinearLayout parent) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(round(CARD, 14));
+        c.setBackground(round(CARD, 16));
         c.setClipToOutline(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(16), 0, dp(16), 0);
+        lp.setMargins(dp(12), 0, dp(12), 0);
         c.setLayoutParams(lp);
         parent.addView(c);
         return c;
@@ -232,7 +244,7 @@ public class MainActivity extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setMinimumHeight(dp(52));
+        r.setMinimumHeight(dp(56));
         r.setPadding(dp(16), dp(11), dp(16), dp(11));
 
         LinearLayout col = new LinearLayout(this);
@@ -382,11 +394,6 @@ public class MainActivity extends Activity {
         card.addView(wrap);
     }
 
-    private boolean isDark() {
-        return st.getBoolean("app_follow_theme", true)
-                && st.applyAutoDark(st.theme()) != SettingsStore.THEME_LIGHT;
-    }
-
     private View iosSwitch(final String key, boolean def) {
         final IslandSwitch sw = new IslandSwitch(this);
         sw.setChecked(st.getBoolean(key, def));
@@ -434,9 +441,26 @@ public class MainActivity extends Activity {
         TextView title = text("顶栏胶囊", 32f, LABEL, true);
         title.setPadding(dp(20), dp(12), dp(20), dp(2));
         root.addView(title);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(dp(20), dp(3), dp(16), dp(12));
         TextView sub = text("TopCapsule · " + profile.modelName, 12f, SECONDARY, false);
-        sub.setPadding(dp(20), dp(3), dp(20), dp(12));
-        root.addView(sub);
+        sub.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        titleRow.addView(sub);
+        TextView themeBtn = text("明暗：" + AppPalette.modeName(st.appThemeMode()),
+                12f, BLUE, true);
+        themeBtn.setPadding(dp(10), dp(4), dp(10), dp(4));
+        themeBtn.setBackground(round(isDark() ? 0x22374D : 0xE1ECFF, 8));
+        themeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                st.setAppThemeMode((st.appThemeMode() + 1) % 4);
+                rebuild();
+            }
+        });
+        titleRow.addView(themeBtn);
+        root.addView(titleRow);
 
         // ---------- Hero ----------
         FrameLayout hero = new FrameLayout(this);
@@ -564,8 +588,10 @@ public class MainActivity extends Activity {
                     }
                     requestPermissions(new String[]{"android.permission.BLUETOOTH_CONNECT"}, REQ_BT_PERM);
                 }});
-        addRow(perm, "隐私指示灯", "麦克风 / 相机被使用时在胶囊旁显示圆点，点击查看应用",
+        addRow(perm, "隐私指示灯", "麦克风 / 相机被使用时显示统一小绿点，点击查看应用",
                 iosSwitch("privacy_dots", true), null);
+        addRow(perm, "隐私绿点呼吸", "小绿点柔和呼吸闪烁（可选，略微增加耗电）",
+                iosSwitch("privacy_pulse", false), null);
         addRow(perm, "修改系统设置", "快捷面板亮度调节需要它（不会改动其他系统设置）",
                 writeChip, new View.OnClickListener() { @Override public void onClick(View v) {
                     try {
@@ -722,6 +748,12 @@ public class MainActivity extends Activity {
                 valueText(fmtMin(st.idleEndMin())), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickTime("idle", false); }
                 });
+        addRow(look, "锁屏亮屏显示胶囊", "熄屏一律不刷新也不显示；锁屏亮屏时是否显示可单独控制",
+                iosSwitch("lock_screen_show", true), null);
+        addRow(look, "下拉状态栏联动", "可选：下拉时从不显示，或跟随显隐（原来显示变隐藏、原来隐藏变显示）",
+                valueText(shadeModeName()), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickShadeMode(); }
+                });
         addRow(look, "展开背景", "仅影响展开后的卡片，收起态仍用主题胶囊底",
                 valueText(panelBgName()), new View.OnClickListener() {
                     @Override public void onClick(View v) { pickPanelBg(); }
@@ -733,10 +765,12 @@ public class MainActivity extends Activity {
                     });
         }
         // ---------- 黑夜模式 ----------
-        addRow(look, "跟随系统深浅色", "系统切深色时自动用深色主题（手动 OLED 优先）",
+        addRow(look, "胶囊跟随系统深浅色", "系统切深色时自动用深色胶囊（毛玻璃 / 液态玻璃 / 纯黑不受影响）",
                 iosSwitch("theme_follow_system", false), null);
-        addRow(look, "设置页跟随主题", "设置页本身也跟随深色 / OLED 调色板",
-                iosSwitch("app_follow_theme", true), null);
+        addRow(look, "设置页明暗模式", "与胶囊主题完全独立；胶囊默认暗色调",
+                valueText(AppPalette.modeName(st.appThemeMode())), new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickAppThemeMode(); }
+                });
         addRow(look, "夜间定时深色", "设定时段内自动切换深色主题",
                 iosSwitch("night_mode", false), null);
         addRow(look, "夜间开始", "每天从这个时间起切深色",
@@ -1174,6 +1208,9 @@ public class MainActivity extends Activity {
                     IslandActions.setTorch(!IslandController.get().torchOn);
                 } });
 
+        begin("rules", root);
+        buildRulesPage(root);
+
         begin("backup", root);
         header(root, "备份与恢复");
         LinearLayout backupCard = card(root);
@@ -1213,7 +1250,7 @@ public class MainActivity extends Activity {
             header(root, "上次异常");
             LinearLayout crashCard = card(root);
             TextView tv = text(crash.length() > 700 ? crash.substring(0, 700) + "…" : crash,
-                    10.5f, 0xFF8A4B00, false);
+                    10.5f, isDark() ? 0xFFFFB340 : 0xFF8A4B00, false);
             tv.setPadding(dp(16), dp(12), dp(16), dp(8));
             tv.setTextIsSelectable(true);
             crashCard.addView(tv);
@@ -1232,7 +1269,41 @@ public class MainActivity extends Activity {
         root.addView(foot);
 
         finishBuild(root);
-        setContentView(sv);
+        if (wideLayout()) {
+            // 平板横屏（>=840dp）：左侧固定分类栏 + 右侧详情，参考 M3 list-detail / MIUI for Pad
+            LinearLayout shell = new LinearLayout(this);
+            shell.setOrientation(LinearLayout.HORIZONTAL);
+            shell.setBackgroundColor(CANVAS);
+            LinearLayout rail = new LinearLayout(this);
+            rail.setOrientation(LinearLayout.VERTICAL);
+            int railW = dp(216);
+            rail.setLayoutParams(new LinearLayout.LayoutParams(railW,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            rail.setBackgroundColor(isDark() ? 0xFF14151A : 0xFFE9EAF0);
+            rail.setPadding(0, dp(26), 0, dp(20));
+            TextView rt = text("顶栏胶囊", 20f, LABEL, true);
+            rt.setPadding(dp(20), dp(10), dp(16), dp(16));
+            rail.addView(rt);
+            String[] keys = {"main", "perm", "look", "gesture", "filter", "notif",
+                    "music", "feature", "rules", "backup"};
+            for (final String k : keys) {
+                boolean selected = k.equals(page);
+                TextView item = text(pageTitle(k), 14.5f,
+                        selected ? BLUE : LABEL, selected);
+                item.setPadding(dp(20), dp(13), dp(14), dp(13));
+                if (selected) item.setBackground(round(isDark() ? 0x22374D : 0xE1ECFF, 10));
+                item.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { navigate(k); }
+                });
+                rail.addView(item);
+            }
+            shell.addView(rail);
+            shell.addView(sv, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            setContentView(shell);
+        } else {
+            setContentView(sv);
+        }
         final int restoreY = savedPage.equals(page) ? savedScrollY : 0;
         savedScrollY = 0;
         if (restoreY > 0) {
@@ -1294,7 +1365,378 @@ public class MainActivity extends Activity {
         if ("music".equals(key)) return "音乐与歌词";
         if ("feature".equals(key)) return "功能与演示";
         if ("backup".equals(key)) return "备份与诊断";
+        if ("rules".equals(key)) return "规则与无线调试";
         return "顶栏胶囊";
+    }
+
+    private String shadeModeName() {
+        int m = st.shadeMode();
+        if (m == 1) return "下拉时始终隐藏";
+        if (m == 2) return "下拉时跟随显隐";
+        return "关闭";
+    }
+
+    private void pickShadeMode() {
+        final String[] names = {"关闭", "下拉时始终隐藏", "下拉时跟随显隐"};
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "下拉状态栏联动"))
+                .setSingleChoiceItems(names, st.shadeMode(), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setShadeMode(which);
+                        IslandController ctl = IslandController.get();
+                        ctl.shadeOpen = false;
+                        ctl.notifyChanged();
+                        d.dismiss();
+                        rebuild();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    private void pickAppThemeMode() {
+        final String[] names = {"跟随系统", "浅色", "深色", "OLED 纯黑"};
+        new AlertDialog.Builder(this)
+                .setTitle(Loc.t(this, "设置页明暗模式"))
+                .setSingleChoiceItems(names, st.appThemeMode(), new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int which) {
+                        st.setAppThemeMode(which);
+                        d.dismiss();
+                        rebuild();
+                    }
+                })
+                .setNegativeButton(Loc.t(this, "取消"), null)
+                .show();
+    }
+
+    // ================= 图形化通知文本规则 & adb 无线调试 =================
+
+    private TextView chip(String label, boolean selected, View.OnClickListener click) {
+        TextView tv = text(label, 12.5f, selected ? 0xFFFFFFFF : LABEL, selected);
+        tv.setPadding(dp(11), dp(6), dp(11), dp(6));
+        tv.setBackground(round(selected ? BLUE : FIELD, 9));
+        tv.setOnClickListener(click);
+        return tv;
+    }
+
+    private LinearLayout chipRow(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(16), dp(8), dp(16), dp(8));
+        parent.addView(row);
+        return row;
+    }
+
+    private void ruleSave(List<NotifTextRules.Rule> rules) {
+        NotifTextRules.save(this, rules);
+    }
+
+    private EditText fieldBox(String hint, String value, boolean multiline) {
+        EditText et = new EditText(this);
+        et.setHint(Loc.t(this, hint));
+        et.setText(value == null ? "" : value);
+        et.setTextSize(13.5f);
+        et.setTextColor(LABEL);
+        et.setHintTextColor(SECONDARY);
+        et.setSingleLine(!multiline);
+        if (multiline) { et.setMinLines(3); et.setGravity(Gravity.TOP); }
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        et.setBackground(round(FIELD, 10));
+        return et;
+    }
+
+    private void buildRulesPage(LinearLayout root) {
+        header(root, "通知文本规则 · 图形化搭建");
+        LinearLayout guide = card(root);
+        note(guide, "使用步骤：① 点「新建规则」或用下方预置规则；② 只用按钮选应用范围、匹配方式与命中动作（底层自动生成安全正则）；③ 粘贴真实通知文本看实时预览。\n"
+                + "所有规则只在本机生效，不联网、不上传通知正文；正则经安全校验，拒绝回溯陷阱。");
+
+        final List<NotifTextRules.Rule> rules = NotifTextRules.load(this);
+        LinearLayout list = card(root);
+        for (final NotifTextRules.Rule r : rules) {
+            sep(list);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(dp(56));
+            row.setPadding(dp(16), dp(9), dp(14), dp(9));
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            String scope = r.pkg.isEmpty() ? "全部应用" : r.pkg;
+            col.addView(text(r.label, 14.5f, LABEL, true));
+            col.addView(text(scope + " · " + NotifTextRules.KIND_NAMES[r.kind]
+                    + " · " + NotifTextRules.ACT_NAMES[r.action]
+                    + " · 命中 " + r.hitCount + " 次", 11f, SECONDARY, false));
+            row.addView(col);
+
+            TextView on = text(r.enabled ? "开" : "关", 12f, r.enabled ? BLUE : SECONDARY, true);
+            on.setPadding(dp(9), dp(5), dp(9), dp(5));
+            on.setBackground(round(r.enabled ? (isDark() ? 0x22374D : 0xE8F1FF) : FIELD, 8));
+            on.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    r.enabled = !r.enabled; ruleSave(rules); rebuild();
+                }
+            });
+            row.addView(on);
+            TextView edit = text("编辑", 12.5f, BLUE, true);
+            edit.setPadding(dp(10), dp(5), dp(2), dp(5));
+            edit.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    editingRuleId = r.id;
+                    draftLabel = r.label; draftKeyword = r.keyword; draftRegex = r.regex;
+                    draftPkg = r.pkg; draftPreview = "";
+                    rebuild();
+                }
+            });
+            row.addView(edit);
+            list.addView(row);
+        }
+        sep(list);
+        addRow(list, "新建规则", "从按钮开始搭建一条解析规则", valueText("＋"),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        NotifTextRules.Rule nr = new NotifTextRules.Rule();
+                        nr.id = "custom_" + System.currentTimeMillis();
+                        nr.label = "自定义规则";
+                        nr.kind = NotifTextRules.KIND_CONTAINS;
+                        nr.action = NotifTextRules.ACT_SUMMARY;
+                        rules.add(nr); ruleSave(rules);
+                        editingRuleId = nr.id;
+                        draftLabel = nr.label; draftKeyword = ""; draftRegex = "";
+                        draftPkg = ""; draftPreview = "";
+                        rebuild();
+                    }
+                });
+        addRow(list, "恢复预置规则", "重置 UniBattery / Syncthing 预置，保留自定义规则",
+                valueText("重置"), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        NotifTextRules.resetBuiltins(MainActivity.this);
+                        editingRuleId = null; rebuild();
+                    }
+                });
+
+        if (editingRuleId != null) {
+            NotifTextRules.Rule cur = null;
+            for (NotifTextRules.Rule r : rules) if (r.id.equals(editingRuleId)) { cur = r; break; }
+            if (cur == null) editingRuleId = null;
+            else buildRuleEditor(root, rules, cur);
+        }
+        buildAdbSection(root);
+    }
+
+    private void buildRuleEditor(LinearLayout root, final List<NotifTextRules.Rule> rules,
+                                 final NotifTextRules.Rule r) {
+        header(root, "编辑规则 · " + r.label);
+        LinearLayout ed = card(root);
+        ed.addView(fieldBox("规则名称", r.label, false));
+        final EditText nameEt = (EditText) ed.getChildAt(ed.getChildCount() - 1);
+        nameEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                r.label = s.toString(); draftLabel = r.label; ruleSave(rules);
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+
+        note(ed, "应用范围（按包名自动分派；不选即对所有应用生效）");
+        LinearLayout pkgRow = chipRow(ed);
+        pkgRow.addView(chip("全部应用", r.pkg.isEmpty(), new View.OnClickListener() {
+            @Override public void onClick(View v) { r.pkg = ""; draftPkg = ""; ruleSave(rules); rebuild(); }
+        }));
+        java.util.LinkedHashSet<String> pkgs = new java.util.LinkedHashSet<>();
+        try {
+            org.json.JSONArray hist = st.notifHistory();
+            for (int i = 0; i < hist.length(); i++) {
+                String p = hist.optJSONObject(i).optString("pkg", "");
+                if (!p.isEmpty() && !p.equals(getPackageName())) pkgs.add(p);
+            }
+        } catch (Throwable ignored) {}
+        int shown = 0;
+        for (final String pkg : pkgs) {
+            if (shown++ >= 6) break;
+            pkgRow.addView(chip(pkg, pkg.equals(r.pkg), new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    r.pkg = pkg.equals(r.pkg) ? "" : pkg;
+                    draftPkg = r.pkg; ruleSave(rules); rebuild();
+                }
+            }));
+        }
+
+        note(ed, "匹配方式（按钮选择，自动生成安全正则）");
+        LinearLayout kindRow = chipRow(ed);
+        for (int k = 0; k < NotifTextRules.KIND_NAMES.length; k++) {
+            final int kind = k;
+            kindRow.addView(chip(NotifTextRules.KIND_NAMES[k], r.kind == kind,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            r.kind = kind; ruleSave(rules); rebuild();
+                        }
+                    }));
+        }
+
+        if (r.kind == NotifTextRules.KIND_CONTAINS || r.kind == NotifTextRules.KIND_NAME_PERCENT) {
+            note(ed, r.kind == NotifTextRules.KIND_CONTAINS
+                    ? "要包含的关键词（命中即提取该词）"
+                    : "前置关键词（可选，如 devices connected；留空则按设备电量格式匹配）");
+            ed.addView(fieldBox("输入关键词", r.keyword, false));
+            final EditText kwEt = (EditText) ed.getChildAt(ed.getChildCount() - 1);
+            kwEt.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    r.keyword = s.toString(); draftKeyword = r.keyword; ruleSave(rules);
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {}
+            });
+        }
+        if (r.kind == NotifTextRules.KIND_CUSTOM) {
+            note(ed, "原始正则（须含至少 1 个捕获组；受安全策略校验）");
+            ed.addView(fieldBox("例如 ([A-Za-z0-9 ]+) — (\\d{1,3})%", r.regex, true));
+            final EditText rxEt = (EditText) ed.getChildAt(ed.getChildCount() - 1);
+            rxEt.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    r.regex = s.toString(); draftRegex = r.regex; ruleSave(rules);
+                }
+                @Override public void afterTextChanged(android.text.Editable s) {}
+            });
+        }
+
+        note(ed, "命中后动作");
+        LinearLayout actRow = chipRow(ed);
+        for (int k = 0; k < NotifTextRules.ACT_NAMES.length; k++) {
+            final int act = k;
+            actRow.addView(chip(NotifTextRules.ACT_NAMES[k], r.action == act,
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            r.action = act; ruleSave(rules); rebuild();
+                        }
+                    }));
+        }
+
+        final TextView regexView = text("", 11f, SECONDARY, false);
+        regexView.setPadding(dp(16), dp(6), dp(16), dp(6));
+        regexView.setTextIsSelectable(true);
+        String gen = NotifTextRules.buildRegex(r);
+        String err = NotifTextRules.validate(r);
+        regexView.setText("生成正则：" + (gen == null ? "（未就绪：" + err + "）" : gen));
+        ed.addView(regexView);
+
+        note(ed, "实时预览：粘贴真实通知文本（标题 + 正文），即时查看捕获结果");
+        ed.addView(fieldBox("粘贴通知文本，例如：2 devices connected\nZhuAudio X9—50%·联想手写笔一99%",
+                draftPreview, true));
+        final EditText prevEt = (EditText) ed.getChildAt(ed.getChildCount() - 1);
+        final TextView resultTv = text("", 12f, LABEL, false);
+        resultTv.setPadding(dp(16), dp(8), dp(16), dp(12));
+        resultTv.setLineSpacing(dp(3), 1f);
+        ed.addView(resultTv);
+        android.text.TextWatcher prevWatcher = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                draftPreview = s.toString();
+                java.util.List<NotifTextRules.Result> hits = NotifTextRules.matchAll(
+                        java.util.Collections.singletonList(r), r.pkg, "", draftPreview);
+                String e = NotifTextRules.validate(r);
+                StringBuilder sb = new StringBuilder();
+                if (e != null) sb.append("规则未就绪：").append(e);
+                else if (hits.isEmpty()) sb.append("未命中 —— 可换匹配方式或补关键词");
+                else {
+                    NotifTextRules.Result x = hits.get(0);
+                    sb.append("命中 · ").append(NotifTextRules.ACT_NAMES[x.rule.action]).append("\n");
+                    sb.append("摘要：").append(x.summary).append("\n");
+                    if (x.percent >= 0) sb.append("进度：").append(x.percent).append("%\n");
+                    if (!x.speed.isEmpty()) sb.append("速率：").append(x.speed).append("\n");
+                    if (!x.pairs.isEmpty()) sb.append("设备：").append(x.pairs).append("\n");
+                    for (java.util.Map.Entry<String, String> en : x.fields.entrySet()) {
+                        sb.append(en.getKey()).append("=").append(en.getValue()).append("  ");
+                    }
+                }
+                resultTv.setText(sb.toString());
+            }
+        };
+        prevEt.addTextChangedListener(prevWatcher);
+        prevWatcher.afterTextChanged(prevEt.getText());
+
+        LinearLayout prevBtns = chipRow(ed);
+        prevBtns.addView(chip("载入最近通知", false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    org.json.JSONArray hist = st.notifHistory();
+                    if (hist.length() == 0) { toast("暂无通知历史"); return; }
+                    org.json.JSONObject o = hist.optJSONObject(previewHistoryIdx % hist.length());
+                    previewHistoryIdx++;
+                    prevEt.setText(o.optString("title", "") + "\n" + o.optString("text", ""));
+                    toast("已载入：" + o.optString("label", "通知"));
+                } catch (Throwable t) { toast("载入失败"); }
+            }
+        }));
+        prevBtns.addView(chip("保存并返回", true, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                editingRuleId = null; draftPreview = ""; ruleSave(rules); rebuild();
+            }
+        }));
+        if (!r.builtin) {
+            prevBtns.addView(chip("删除规则", false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    rules.remove(r); ruleSave(rules);
+                    editingRuleId = null; draftPreview = ""; rebuild();
+                }
+            }));
+        }
+    }
+
+    private void buildAdbSection(LinearLayout root) {
+        header(root, "adb 无线调试（可选，默认关闭）");
+        LinearLayout adb = card(root);
+        addRow(adb, "快捷面板显示无线调试", "仅跳转系统开发者选项，不代开 adb、不执行 shell",
+                iosSwitch("adb_shortcut", false), null);
+        String dev = WirelessDebug.deviceName(this);
+        boolean valid = WirelessDebug.deviceNameValid(this);
+        addRow(adb, "系统配对设备名",
+                (valid ? "有效" : "异常，建议设为软件名") + " · 写入前自动保存原名",
+                valueText(dev), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (!WirelessDebug.openDeviceNameSettings(MainActivity.this)) toast("无法打开设备名称设置");
+                    }
+                });
+        addRow(adb, "设为软件名 TopCapsule", "系统无线调试配对弹窗显示此名称",
+                valueText("设置"), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        if (!WirelessDebug.canWriteSettings(MainActivity.this)) {
+                            toast("请先授予「修改系统设置」权限");
+                            WirelessDebug.openWriteSettings(MainActivity.this);
+                            return;
+                        }
+                        String target = draftDeviceName == null || draftDeviceName.trim().isEmpty()
+                                ? "TopCapsule" : draftDeviceName.trim();
+                        boolean ok = WirelessDebug.setDeviceName(MainActivity.this, target);
+                        toast(ok ? "已设为 " + WirelessDebug.deviceName(MainActivity.this)
+                                : "写入失败，可能受系统 ROM 限制");
+                        rebuild();
+                    }
+                });
+        String orig = WirelessDebug.savedOriginalName(this);
+        if (!orig.isEmpty()) {
+            addRow(adb, "恢复原系统设备名", "还原为 " + orig, valueText("恢复"),
+                    new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            toast(WirelessDebug.restoreDeviceName(MainActivity.this) ? "已恢复原设备名" : "恢复失败");
+                            rebuild();
+                        }
+                    });
+        }
+        addRow(adb, "打开系统无线调试", "开发者选项：" + (WirelessDebug.devOptionsOn(this) ? "已开" : "未开")
+                        + " · 无线调试：" + (WirelessDebug.adbWifiOn(this) ? "已开" : "未开/未知"),
+                chevron(), new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        String target = WirelessDebug.openWirelessDebugging(MainActivity.this);
+                        toast(target == null ? "未找到系统设置页面" : "已打开：" + target);
+                    }
+                });
+        note(adb, "安全说明：所有操作均由你本人确认；本应用不开启 adb、不执行 shell、不申请 root、不绕过系统授权。"
+                + "无线调试开启后同局域网设备可调试本机，用完请在系统设置中关闭。");
     }
 
     private void buildMainMenu(LinearLayout root) {
@@ -1317,6 +1759,8 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() { @Override public void onClick(View v) { navigate("music"); } });
         addRow(menu, pageTitle("feature"), "充电动画、Battery Monitor 与计时器", chevron(),
                 new View.OnClickListener() { @Override public void onClick(View v) { navigate("feature"); } });
+        addRow(menu, pageTitle("rules"), "图形化正则解析、adb 无线调试快捷入口", chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { navigate("rules"); } });
         addRow(menu, pageTitle("backup"), "设置备份恢复、诊断日志与开源许可", chevron(),
                 new View.OnClickListener() { @Override public void onClick(View v) { navigate("backup"); } });
         TextView foot = text(Loc.t(this, "基于 MIT 协议的开源项目改造 · 独立签名与自有素材"),
