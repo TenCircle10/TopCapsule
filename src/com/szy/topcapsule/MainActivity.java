@@ -70,6 +70,8 @@ public class MainActivity extends Activity {
     };
     private static final String[] ACCENT_NAMES = {"蓝", "绿", "橙", "粉", "紫", "青"};
     private static final String[] THEME_NAMES = {"深色", "浅色", "毛玻璃", "跟随封面", "液态玻璃", "纯黑"};
+    /** 项目 GitHub 主页：设置页引导入口 */
+    private static final String GITHUB_URL = "https://github.com/TenCircle10/TopCapsule";
     private static final String[] PANEL_BG_NAMES = {"跟随主题", "纯色", "透明（无背景）"};
     private static final int[] PANEL_BG_COLORS = {
             0xFF000000, 0xFF17171C, 0xFF2A3442, 0xFF221A33,
@@ -1244,6 +1246,8 @@ public class MainActivity extends Activity {
         helpCard.addView(help);
         addRow(helpCard, "开源许可", "MIT License · 基于 SmartIsland 改造，保留原作者版权声明", chevron(),
                 new View.OnClickListener() { @Override public void onClick(View v) { showLicense(); } });
+        addRow(helpCard, "GitHub 开源主页", GITHUB_URL, chevron(),
+                new View.OnClickListener() { @Override public void onClick(View v) { openUrl(GITHUB_URL); } });
 
         String crash = IslandApp.last(this);
         if (!TextUtils.isEmpty(crash)) {
@@ -1687,6 +1691,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void openUrl(String url) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            toast("无法打开浏览器");
+        }
+    }
+
     private void buildAdbSection(LinearLayout root) {
         header(root, "adb 无线调试（可选，默认关闭）");
         LinearLayout adb = card(root);
@@ -1763,6 +1777,11 @@ public class MainActivity extends Activity {
                 new View.OnClickListener() { @Override public void onClick(View v) { navigate("rules"); } });
         addRow(menu, pageTitle("backup"), "设置备份恢复、诊断日志与开源许可", chevron(),
                 new View.OnClickListener() { @Override public void onClick(View v) { navigate("backup"); } });
+        LinearLayout ghCard = card(root);
+        addRow(ghCard, "GitHub 开源主页", GITHUB_URL, chevron(),
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { openUrl(GITHUB_URL); }
+                });
         TextView foot = text(Loc.t(this, "基于 MIT 协议的开源项目改造 · 独立签名与自有素材"),
                 11f, 0xFFA0A0A4, false);
         foot.setPadding(dp(20), dp(22), dp(20), 0);
