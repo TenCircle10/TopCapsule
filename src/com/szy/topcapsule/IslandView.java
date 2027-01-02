@@ -195,6 +195,14 @@ public class IslandView extends View implements IslandController.Host, Satellite
     private float playVel = 0f;
     /** 松手后仍沿用 pressS 平滑回弹的按钮索引，避免缩放瞬跳闪烁 */
     private int releasingIdx = -1;
+    /** 按钮绘制专用临时矩形（绝不改写 Btn.b，否则按压时每帧叠加缩放会抽搐并污染命中区） */
+    private final RectF btnDraw = new RectF();
+    private final Path btnRipplePath = new Path();
+    /** 胶囊按钮点击水波纹：当前按钮索引、触点坐标、起始时刻 */
+    private int rippleIdx = -1;
+    private float rippleX = 0f, rippleY = 0f;
+    private long rippleStartMs = 0L;
+    private static final long RIPPLE_MS = 380L;
     private long netRxBps = 0L, netTxBps = 0L;
     private int lastMinute = -1;
     private float privDotCx = 0f, privDotCy = 0f, privDotD = 0f;
@@ -358,6 +366,11 @@ public class IslandView extends View implements IslandController.Host, Satellite
         }
         dualContentOn = dualOn;
         boolean moving = eng.step(dt);
+        if (rippleIdx >= 0) {
+            if (!expanded || android.os.SystemClock.uptimeMillis() - rippleStartMs >= RIPPLE_MS) {
+                rippleIdx = -1;
+            } else moving = true;
+        }
         float waveTarget = (ctl.playing || seekDrag) ? 1f : 0f;
         float waveK = 1f - (float) Math.exp(-dt / 0.22);
         waveAmp += (waveTarget - waveAmp) * waveK;
@@ -3041,13 +3054,16 @@ public class IslandView extends View implements IslandController.Host, Satellite
             Btn b = btns.get(i);
             boolean pressed = i == gs.pressedIdx || (i == releasingIdx
                     && Math.abs(eng.pressS.position - 1f) > 0.004f);
-            float rad = b.b.height() / 2f;
+            // 只在局部绘制矩形上做缩放，绝不写回 b.b：b.b 是命中区与下一帧缩放的基准
+            RectF r = b.b;
             if (pressed) {
                 float sc = Math.min(1.12f, Math.max(0.90f, (float) eng.pressS.position));
                 float cx0 = b.b.centerX(), cy0 = b.b.centerY();
-                b.b.set(cx0 - b.b.width() * sc / 2f, cy0 - b.b.height() * sc / 2f,
+                btnDraw.set(cx0 - b.b.width() * sc / 2f, cy0 - b.b.height() * sc / 2f,
                         cx0 + b.b.width() * sc / 2f, cy0 + b.b.height() * sc / 2f);
+                r = btnDraw;
             }
+            float rad = r.height() / 2f;
             // 快捷面板第一排按钮使用强调色着色（全局主色或分应用强调色都会生效）
             boolean quickTint = expanded && ctl.state == IslandController.ST_QUICK && b.style == 0;
 
@@ -3065,14 +3081,41 @@ public class IslandView extends View implements IslandController.Host, Satellite
             }
             if (fill != 0) {
                 setFill(fill, a);
-                c.drawRoundRect(b.b, rad, rad, p);
+                c.drawRoundRect(r, rad, rad, p);
                 if (coverBgOn && b.style == 0) {
                     p.setStyle(Paint.Style.STROKE);
                     p.setStrokeWidth(Math.max(1f, dp(0.7f)));
                     p.setColor(isLightTheme() ? 0x22000000 : 0x2EFFFFFF);
                     p.setAlpha((int) (255 * a));
-                    c.drawRoundRect(b.b, rad, rad, p);
+                    c.drawRoundRect(r, rad, rad, p);
                     p.setStyle(Paint.Style.FILL);
+                }
+            }
+
+            // 胶囊按钮点击水波纹：以触点为圆心在圆角按钮内扩散并淡出
+            if (st.uiRipple() && i == rippleIdx) {
+                long el = android.os.SystemClock.uptimeMillis() - rippleStartMs;
+                if (el >= 0 && el < RIPPLE_MS) {
+                    float t = el / (float) RIPPLE_MS;
+                    float ease = 1f - (float) Math.pow(1f - t, 3);
+                    float maxR = (float) Math.hypot(
+                            Math.max(rippleX - r.left, r.right - rippleX),
+                            Math.max(rippleY - r.top, r.bottom - rippleY)) + dp(2f);
+                    int baseCol = fill != 0 ? fill : (isLightTheme() ? 0xFF000000 : 0xFFFFFFFF);
+                    int lum = (((baseCol >> 16) & 0xFF) * 299 + (((baseCol >> 8) & 0xFF) * 587)
+                            + ((baseCol & 0xFF) * 114)) / 1000;
+                    int rc = lum > 140 ? 0x33000000 : 0x44FFFFFF;
+                    int save = c.save();
+                    btnRipplePath.reset();
+                    btnRipplePath.addRoundRect(r, rad, rad, Path.Direction.CW);
+                    c.clipPath(btnRipplePath);
+                    p.setShader(null);
+                    p.setStyle(Paint.Style.FILL);
+                    p.setColor(rc);
+                    p.setAlpha((int) (((rc >>> 24) & 0xFF) * (1f - t) * clamp01(a)));
+                    c.drawCircle(rippleX, rippleY, Math.max(1f, maxR * ease), p);
+                    c.restoreToCount(save);
+                    p.setAlpha(255);
                 }
             }
 
@@ -3083,14 +3126,14 @@ public class IslandView extends View implements IslandController.Host, Satellite
             boolean iconOnly = b.label == null || b.label.isEmpty();
             if (iconOnly && b.icon != 0) {
                 float size = b.style == 3 ? dp(18) : dp(17);
-                drawIcon(c, b.icon, b.b.centerX(), b.b.centerY(), size, textColor, a);
+                drawIcon(c, b.icon, r.centerX(), r.centerY(), size, textColor, a);
                 continue;
             }
 
             if (b.style == 3) {
                 // 播放↔暂停：两枚圆角图标交叉淡入淡出并轻微缩放，消除硬切
-                float cx = b.b.centerX(), cy = b.b.centerY();
-                float sz = b.b.height() * 0.44f;
+                float cx = r.centerX(), cy = r.centerY();
+                float sz = r.height() * 0.44f;
                 int icCol = isLightTheme() ? 0xFF15111A : 0xFFFFFFFF;
                 float m = clamp01(playMorph);
                 // 形变中段：三角形朝尖端方向微移，双竖条向左移一小下再弹回
@@ -3107,18 +3150,18 @@ public class IslandView extends View implements IslandController.Host, Satellite
                 tx.setTextSize(spx(12.5f));
                 tx.setTypeface(tfBold);
                 CharSequence lbl = TextUtils.ellipsize(b.label, tx,
-                        Math.max(dp(10), b.b.width() - dp(38)), TextUtils.TruncateAt.END);
+                        Math.max(dp(10), r.width() - dp(38)), TextUtils.TruncateAt.END);
                 float tw = widthOf(lbl, 12.5f, true);
                 float total = iconW + gap + tw;
-                float x0 = b.b.centerX() - total / 2f;
+                float x0 = r.centerX() - total / 2f;
                 float iconCx = x0 + iconW / 2f;
-                drawIcon(c, b.icon, iconCx, b.b.centerY(), iconW,
+                drawIcon(c, b.icon, iconCx, r.centerY(), iconW,
                         quickTint ? accentUi : textColor, a);
-                text(c, lbl, x0 + iconW + gap, b.b.centerY(), 12.5f, textColor,
+                text(c, lbl, x0 + iconW + gap, r.centerY(), 12.5f, textColor,
                         true, Paint.Align.LEFT, a, tw + dp(4));
             } else {
-                text(c, b.label, b.b.centerX(), b.b.centerY(), 12.5f, textColor, true,
-                        Paint.Align.CENTER, a, b.b.width() - dp(12));
+                text(c, b.label, r.centerX(), r.centerY(), 12.5f, textColor, true,
+                        Paint.Align.CENTER, a, r.width() - dp(12));
             }
         }
     }
@@ -3591,11 +3634,17 @@ public class IslandView extends View implements IslandController.Host, Satellite
                     gs.pressedAny = gs.pressedIdx >= 0;
                     if (gs.pressedIdx >= 0) {
                         // 只缩放被按的按钮本身；不再挤压整卡（bumpS 会把整卡高度瞬缩 8%，观感是抖动）
-                        eng.pressS.jumpTo(1.06f);
-                        eng.pressS.setTarget(1.06f);
+                        releasingIdx = -1;
+                        eng.pressS.setTarget(1.06f);   // 由弹簧从 1 平滑涨到 1.06（带轻微过冲），不再瞬跳
+                        if (st.uiRipple()) {
+                            rippleIdx = gs.pressedIdx;
+                            rippleX = x; rippleY = y;
+                            rippleStartMs = android.os.SystemClock.uptimeMillis();
+                        } else {
+                            rippleIdx = -1;
+                        }
                         startLoop();
                         if (st.hapticsEnabled()) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                        // 轻触时给下方控件一个可见的按压反馈
                         invalidate();
                     }
                 } else if (st.hapticsEnabled() && !swipeHidden) {
@@ -3665,7 +3714,9 @@ public class IslandView extends View implements IslandController.Host, Satellite
                         invalidate();
                         return true;
                     }
-                    if (gs.pressedIdx >= 0 && Math.abs(mdx) > dp(10)) { gs.pressedIdx = -1; invalidate(); }
+                    if (gs.pressedIdx >= 0 && Math.abs(mdx) > dp(10)) {
+                        gs.pressedIdx = -1; rippleIdx = -1; invalidate();
+                    }
                     // 从卡片左右边缘向中间滑：卷轴式对称收起，松手到位才 collapse
                     if (!gs.swipeActive && !gs.swipeConsumed && gs.gestureAxis == 1
                             && Math.abs(mdx) > dp(14) && GestureMath.horizontalDominant(mdx, mdy)
@@ -3880,8 +3931,8 @@ public class IslandView extends View implements IslandController.Host, Satellite
                 }
                 if (expanded) {
                     if (gs.pressedAny) {
-                        eng.pressS.retarget(1f, -dp(60));
-                        eng.bumpS.retarget(1f, dp(70));
+                        // 只回弹按钮自身缩放；不再给 bumpS 注入速度（整卡高度会被顶起再回落，表现为下部闪烁）
+                        eng.pressS.setTarget(1f);
                         startLoop();
                         if (gs.pressedIdx >= 0 && st.hapticsEnabled()) {
                             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
@@ -4040,6 +4091,8 @@ public class IslandView extends View implements IslandController.Host, Satellite
         expanded = false;
         ctl.viewExpanded = false;   // 同步给后台：展开期间媒体刷新不抢切状态
         gs.pressedIdx = -1;
+        releasingIdx = -1;
+        rippleIdx = -1;
         seekDrag = false;
         ui.removeCallbacks(autoCollapseRun);
         int s = ctl.state;

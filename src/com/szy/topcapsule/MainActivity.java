@@ -114,6 +114,23 @@ public class MainActivity extends Activity {
     private static String draftPkg = "", draftDeviceName = "TopCapsule", draftSyntax = "";
     private static int previewHistoryIdx = 0;
     private final LinkedHashMap<String, Integer> sectionStarts = new LinkedHashMap<>();
+
+    // ---- 设置搜索引擎：构建设置页时顺带收集全部可搜索条目与对应视图 ----
+    private static class SettingEntry {
+        final String title, subtitle, page, anchor;
+        SettingEntry(String title, String subtitle, String page, String anchor) {
+            this.title = title;
+            this.subtitle = subtitle == null ? "" : subtitle;
+            this.page = page;
+            this.anchor = anchor;
+        }
+    }
+    private final List<SettingEntry> settingIndex = new ArrayList<>();
+    private final Map<String, View> anchorViews = new LinkedHashMap<>();
+    private boolean indexing = false;
+    private String buildSection = "main";
+    /** 搜索跳转后待滚动到的条目锚点（重建完成后消费） */
+    private String pendingAnchor = null;
     /** 每个页面的滚动位置：返回上级时保持原样 */
     private static final LinkedHashMap<String, Integer> pageScroll = new LinkedHashMap<>();
     private TextView permSummary;
@@ -232,13 +249,21 @@ public class MainActivity extends Activity {
         return d;
     }
 
-    /** 可点击控件的圆角底：开启「按钮点击水波纹」时叠加涟漪反馈，否则保持纯圆角底 */
+    /** 可点击控件的圆角底：设置页自身保持系统涟漪反馈；「胶囊按钮水波纹」开关只控制胶囊内控件 */
     private android.graphics.drawable.Drawable pressableBg(int color, float radiusDp) {
         GradientDrawable g = round(color, radiusDp);
-        if (!st.uiRipple()) return g;
         return new android.graphics.drawable.RippleDrawable(
                 android.content.res.ColorStateList.valueOf(isDark() ? 0x40FFFFFF : 0x22000000),
                 g, null);
+    }
+
+    /** 记录一条可搜索设置项（锚点 → 视图，供搜索跳转定位） */
+    private void registerSetting(String title, String subtitle, View view) {
+        if (!indexing || "main".equals(buildSection)) return;
+        String anchor = buildSection + "#" + settingIndex.size();
+        settingIndex.add(new SettingEntry(title, subtitle, buildSection, anchor));
+        anchorViews.put(anchor, view);
+        view.setTag(anchor);
     }
 
     /** 片段积木行的小方形按钮（上移 / 下移 / 删除） */
@@ -284,6 +309,7 @@ public class MainActivity extends Activity {
         TextView tv = text(title, 12.5f, SECONDARY, false);
         tv.setPadding(dp(22), dp(18), dp(16), dp(6));
         parent.addView(tv);
+        registerSetting(title, "", tv);
         return tv;
     }
 
@@ -341,14 +367,13 @@ public class MainActivity extends Activity {
         }
         if (click != null) {
             r.setOnClickListener(click);
-            if (st.uiRipple()) {
-                TypedValue tv = new TypedValue();
-                if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
-                    r.setBackgroundResource(tv.resourceId);
-                }
+            TypedValue tv = new TypedValue();
+            if (getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)) {
+                r.setBackgroundResource(tv.resourceId);
             }
         }
         card.addView(r);
+        registerSetting(title, subtitle, r);
         return r;
     }
 
@@ -421,6 +446,7 @@ public class MainActivity extends Activity {
         wrap.addView(sb, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
         card.addView(wrap);
+        registerSetting(title, "", wrap);
     }
 
     private String fmtSp(float v) {
@@ -468,6 +494,7 @@ public class MainActivity extends Activity {
         wrap.addView(sb, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
         card.addView(wrap);
+        registerSetting(title, "", wrap);
     }
 
     private View iosSwitch(final String key, boolean def) {
@@ -504,6 +531,10 @@ public class MainActivity extends Activity {
 
     private void build() {
         sectionStarts.clear();
+        settingIndex.clear();
+        anchorViews.clear();
+        indexing = true;
+        buildSection = "main";
         ScrollView sv = new ScrollView(this);
         scrollView = sv;
         sv.setBackgroundColor(CANVAS);
@@ -849,7 +880,7 @@ public class MainActivity extends Activity {
                 iosSwitch("sat_bt", true), null);
         addRow(look, "卫星球：传输中", "Syncthing 传输时显示卫星球",
                 iosSwitch("sat_sync", true), null);
-        addRow(look, "按钮点击水波纹", "设置页与规则编辑按钮按下时显示涟漪反馈",
+        addRow(look, "胶囊按钮点击水波纹", "展开卡 / 快捷面板内的按钮（播放控制、快捷按钮等）按下时扩散涟漪并缩放回弹",
                 iosSwitch("ui_ripple", true), null);
         addSliderRow(look, "卫星球视觉重心微调", "optical_bias_dp", 0, 10, "dp");
         addRow(look, "展开背景", "仅影响展开后的卡片，收起态仍用主题胶囊底",
@@ -1426,20 +1457,38 @@ public class MainActivity extends Activity {
         } else {
             setContentView(sv);
         }
+        final String scrollAnchor = pendingAnchor;
+        pendingAnchor = null;
         final int restoreY = savedPage.equals(page) ? savedScrollY : 0;
         savedScrollY = 0;
-        if (restoreY > 0) {
+        if (restoreY > 0 && scrollAnchor == null) {
             sv.post(new Runnable() {
                 @Override public void run() {
                     if (scrollView == sv) scrollView.scrollTo(0, restoreY);
                 }
             });
         }
+        if (scrollAnchor != null) {
+            final View target = anchorViews.get(scrollAnchor);
+            final ScrollView fsv = sv;
+            if (target != null) {
+                target.getViewTreeObserver().addOnGlobalLayoutListener(
+                        new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                    @Override public void onGlobalLayout() {
+                        target.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                        if (scrollView == fsv) {
+                            fsv.smoothScrollTo(0, Math.max(0, target.getTop() - dp(72)));
+                        }
+                    }
+                });
+            }
+        }
         updateStatus();
     }
 
     private void begin(String key, LinearLayout root) {
         sectionStarts.put(key, root.getChildCount());
+        buildSection = key;
     }
 
     /** 主页面只留分类入口，具体设置项进入对应子页面 */
@@ -2071,6 +2120,99 @@ public class MainActivity extends Activity {
     }
 
     private void buildMainMenu(LinearLayout root) {
+        indexing = false;
+        buildSection = "main";
+        // ---------- 设置搜索引擎：输入关键词即时检索全部设置项并跳转定位 ----------
+        LinearLayout searchCard = card(root);
+        searchCard.setPadding(dp(6), dp(6), dp(6), dp(6));
+        LinearLayout searchBar = new LinearLayout(this);
+        searchBar.setOrientation(LinearLayout.HORIZONTAL);
+        searchBar.setGravity(Gravity.CENTER_VERTICAL);
+        searchBar.setBackground(round(FIELD, 12));
+        searchBar.setPadding(dp(12), dp(2), dp(6), dp(2));
+        final EditText searchEt = new EditText(this);
+        searchEt.setHint(Loc.t(this, "搜索设置：如 歌词 / 水波纹 / 卫星球 / 权限"));
+        searchEt.setSingleLine(true);
+        searchEt.setTextSize(14f);
+        searchEt.setTextColor(LABEL);
+        searchEt.setHintTextColor(SECONDARY);
+        searchEt.setBackground(null);
+        searchEt.setPadding(dp(4), dp(10), dp(4), dp(10));
+        searchEt.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchBar.addView(searchEt, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView clearBtn = text("✕", 14f, SECONDARY, true);
+        clearBtn.setPadding(dp(12), dp(8), dp(12), dp(8));
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                searchEt.setText("");
+                android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager)
+                                getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(searchEt.getWindowToken(), 0);
+            }
+        });
+        searchBar.addView(clearBtn);
+        searchCard.addView(searchBar);
+        final LinearLayout resultsCard = card(root);
+        resultsCard.setVisibility(View.GONE);
+        // 搜索框放在标题下方、Hero 上方，打开设置页第一眼即可使用（先摘下再按索引插入，避免重复 parent）
+        root.removeView(searchCard);
+        root.removeView(resultsCard);
+        root.addView(searchCard, Math.min(2, root.getChildCount()));
+        root.addView(resultsCard, Math.min(3, root.getChildCount()));
+        final TextView noResult = text("", 12.5f, SECONDARY, false);
+        noResult.setPadding(dp(16), dp(14), dp(16), dp(14));
+        final Runnable render = new Runnable() {
+            @Override public void run() {
+                String raw = searchEt.getText().toString().trim();
+                resultsCard.removeAllViews();
+                if (raw.isEmpty()) {
+                    resultsCard.setVisibility(View.GONE);
+                    return;
+                }
+                String q = raw.toLowerCase(Locale.ROOT);
+                List<SettingEntry> hits = new ArrayList<>();
+                for (SettingEntry e : settingIndex) {
+                    String hay = (e.title + " " + Loc.t(MainActivity.this, e.title) + " "
+                            + e.subtitle + " " + Loc.t(MainActivity.this, e.subtitle) + " "
+                            + pageTitle(e.page)).toLowerCase(Locale.ROOT);
+                    if (hay.contains(q)) hits.add(e);
+                }
+                resultsCard.setVisibility(View.VISIBLE);
+                if (hits.isEmpty()) {
+                    noResult.setText(Loc.fmt(MainActivity.this, "没有找到包含「%s」的设置", raw));
+                    resultsCard.addView(noResult);
+                    return;
+                }
+                int shown = 0;
+                for (final SettingEntry e : hits) {
+                    if (shown++ >= 30) break;
+                    String sub = pageTitle(e.page)
+                            + (e.subtitle.isEmpty() ? "" : " · " + e.subtitle);
+                    addRow(resultsCard, e.title, sub, valueText("前往 ›"),
+                            new View.OnClickListener() {
+                                @Override public void onClick(View v) { openSetting(e); }
+                            });
+                }
+                if (hits.size() > 30) {
+                    TextView more = text(Loc.fmt(MainActivity.this, "仅显示前 30 项，请补充关键词缩小范围（共 %d 项）",
+                            hits.size()), 11f, SECONDARY, false);
+                    more.setPadding(dp(16), dp(10), dp(16), dp(10));
+                    resultsCard.addView(more);
+                }
+            }
+        };
+        searchEt.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                clearBtn.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                render.run();
+            }
+        });
+
         header(root, "设置分类");
         LinearLayout menu = card(root);
         permSummary = text("", 11.5f, SECONDARY, false);
@@ -2103,6 +2245,22 @@ public class MainActivity extends Activity {
                 11f, 0xFFA0A0A4, false);
         foot.setPadding(dp(20), dp(22), dp(20), 0);
         root.addView(foot);
+    }
+
+    /** 点击搜索结果：跳转到所属设置页并滚动定位到该设置项 */
+    private void openSetting(final SettingEntry e) {
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null && scrollView != null) imm.hideSoftInputFromWindow(scrollView.getWindowToken(), 0);
+        pendingAnchor = e.anchor;
+        if (!page.equals(e.page)) {
+            navigate(e.page);
+        } else {
+            final View target = anchorViews.get(e.anchor);
+            if (target != null && scrollView != null) {
+                scrollView.smoothScrollTo(0, Math.max(0, target.getTop() - dp(72)));
+            }
+        }
     }
 
     /** 诊断日志：直接展示报告，并可复制或调起系统分享（文本形式，不读写存储） */
